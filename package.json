@@ -1,7 +1,7 @@
 {
 	"name": "haradato",
 	"private": true,
-	"version": "1.0.31",
+	"version": "1.0.32",
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev --port 5026 --open",
@@ -14,6 +14,7 @@
 		"preview": "vite preview",
 		"test:todo-utils": "node --test src/lib/todoUtils.test.mjs",
 		"test:url-utils": "node --test src/lib/urlUtils.test.mjs",
+		"test:sync-removals": "node --test src/lib/syncRemovals.test.mjs",
 		"prepare": "svelte-kit sync || echo ''"
 	},
 	"devDependencies": {

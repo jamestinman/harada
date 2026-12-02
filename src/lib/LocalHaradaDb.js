@@ -429,3 +429,36 @@ export async function setChartEventCursor(userId, seq) {
 	return true;
 }
 
+
+// ---------------------------------------------------------------------------
+// Ids this device has seen on the server (per owner, per kind). Used to tell a
+// hard-deleted row (seen before, now gone) from one that was never uploaded.
+// ---------------------------------------------------------------------------
+
+export async function getServerSeenIds(userId, kind) {
+	const db = await openDb();
+	if (!db || !kind) return null;
+
+	const owner = ownerKey(userId);
+	const tx = db.transaction(['sync_meta'], 'readonly');
+	const row = await requestToPromise(
+		tx.objectStore('sync_meta').get(rowKey(owner, `server_seen_${kind}`))
+	);
+	await txDone(tx);
+	return Array.isArray(row?.value) ? new Set(row.value) : null;
+}
+
+export async function setServerSeenIds(userId, kind, ids) {
+	const db = await openDb();
+	if (!db || !kind) return false;
+
+	const owner = ownerKey(userId);
+	const tx = db.transaction(['sync_meta'], 'readwrite');
+	tx.objectStore('sync_meta').put({
+		_key: rowKey(owner, `server_seen_${kind}`),
+		_owner: owner,
+		value: [...(ids ?? [])]
+	});
+	await txDone(tx);
+	return true;
+}

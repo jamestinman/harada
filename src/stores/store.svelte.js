@@ -11,8 +11,11 @@ import {
 	setChartEventCursor,
 	appendChartEventJournal,
 	getLatestChartEventJournalEntry,
-	removeChartEventJournalEntry
+	removeChartEventJournalEntry,
+	getServerSeenIds,
+	setServerSeenIds
 } from '$lib/LocalHaradaDb.js';
+import { applyRemoteRemovals, buildTombstoneMap } from '$lib/syncRemovals.js';
 import {
 	CHART_EVENT_OPS,
 	chartEventOpLabel,
@@ -64,6 +67,7 @@ import {
 	DEFAULT_ARCHIVE_RANGE_ID,
 	getRecentlyCompletedCutoffIso,
 	shouldRetainTodoInStore,
+	shouldRetainTaskRow,
 	todoBelongsToGoalView,
 	getTodoRecency
 } from '$lib/todoUtils.js';
@@ -209,7 +213,7 @@ function normalizeTaskGoalLink(link) {
 }
 
 class Store {
-	version = $state('1.0.31');
+	version = $state('1.0.32');
 	activeTab = $state('harada');
 	selectedGoalFilter = $state('all');
 	selectedGoalForNew = $state('');
@@ -1515,6 +1519,19 @@ class Store {
 			nextRemoteTaskGoalLinks
 		);
 
+		// Drop local copies of rows the server has deleted (or completed outside
+		// the retention window) - the merge above can only add, never remove.
+		const removals = await this._applyServerRemovals(data?.serverIndex, {
+			todoMerge,
+			noteMerge,
+			noteTaskLinkMerge,
+			noteGoalLinkMerge,
+			taskGoalLinkMerge,
+			remoteNoteTaskLinks: nextRemoteNoteTaskLinks,
+			remoteNoteGoalLinks: nextRemoteNoteGoalLinks,
+			remoteTaskGoalLinks: nextRemoteTaskGoalLinks
+		});
+
 		if (
 			!gridMerge.changed &&
 			!todoMerge.changed &&
@@ -1522,8 +1539,10 @@ class Store {
 			!noteTaskLinkMerge.changed &&
 			!noteGoalLinkMerge.changed &&
 			!taskGoalLinkMerge.changed
-		)
+		) {
+			await this._commitServerSeenIds(removals);
 			return false;
+		}
 
 		if (gridMerge.changed) {
 			this.harada_chart = { ...this.harada_chart, grid: gridMerge.merged };
@@ -1555,7 +1574,131 @@ class Store {
 		if (persistLocal) {
 			await this._saveLocally();
 		}
+		// Only record the server's ids once the removals they justify are saved.
+		await this._commitServerSeenIds(removals);
 		return true;
+	}
+
+	/**
+	 * Mutates the merge results in place: removes items the server has deleted
+	 * and marks the merge changed. Returns the server id sets to persist as
+	 * "seen" afterwards (null when there is no index to work from).
+	 */
+	async _applyServerRemovals(serverIndex, merges) {
+		const owner = authStore.user?.id;
+		if (!serverIndex || !owner) return null;
+
+		const {
+			todoMerge,
+			noteMerge,
+			noteTaskLinkMerge,
+			noteGoalLinkMerge,
+			taskGoalLinkMerge,
+			remoteNoteTaskLinks,
+			remoteNoteGoalLinks,
+			remoteTaskGoalLinks
+		} = merges;
+		const fullSync = this._forceFullCloudSync;
+
+		// Tasks: soft-deleted rows and rows completed outside the retention
+		// window are tombstones; ids missing entirely were hard-deleted.
+		const taskRows = serverIndex.tasks ?? [];
+		const presentTaskIds = new Set(taskRows.map((row) => row.id));
+		const liveTaskIds = new Set(
+			taskRows.filter((row) => shouldRetainTaskRow(row)).map((row) => row.id)
+		);
+		const seenTaskIds = await getServerSeenIds(owner, 'tasks').catch(() => null);
+		const taskResult = applyRemoteRemovals(todoMerge.merged, {
+			getKey: (todo) => (todo?.isDraft ? null : todo?.id),
+			tombstones: buildTombstoneMap(taskRows, {
+				getKey: (row) => row.id,
+				isTombstone: (row) => !shouldRetainTaskRow(row),
+				liveKeys: liveTaskIds
+			}),
+			presentKeys: presentTaskIds,
+			seenKeys: seenTaskIds,
+			isDirty: (id) => fullSync || this._dirtyTasks.has(id)
+		});
+
+		// Notes
+		const noteRows = serverIndex.notes ?? [];
+		const presentNoteIds = new Set(noteRows.map((row) => row.id));
+		const liveNoteIds = new Set(noteRows.filter((row) => !row.deleted_at).map((row) => row.id));
+		const seenNoteIds = await getServerSeenIds(owner, 'notes').catch(() => null);
+		const noteResult = applyRemoteRemovals(noteMerge.merged, {
+			getKey: (note) => note?.id,
+			tombstones: buildTombstoneMap(noteRows, {
+				getKey: (row) => row.id,
+				isTombstone: (row) => !!row.deleted_at,
+				liveKeys: liveNoteIds
+			}),
+			presentKeys: presentNoteIds,
+			seenKeys: seenNoteIds,
+			isDirty: (id) => fullSync || this._dirtyNotes.has(id)
+		});
+
+		if (taskResult.removedKeys.size) {
+			todoMerge.merged = taskResult.kept;
+			todoMerge.changed = true;
+		}
+		if (noteResult.removedKeys.size) {
+			noteMerge.merged = noteResult.kept;
+			noteMerge.changed = true;
+		}
+
+		// Links: soft-deleted rows (by note/task/goal pair), plus any link whose
+		// task or note was just removed.
+		const removedTasks = taskResult.removedKeys;
+		const removedNotes = noteResult.removedKeys;
+		const pruneLinks = (merge, { deletedRows, remoteLinks, rowKey, linkKey, orphaned }) => {
+			const tombstones = buildTombstoneMap(deletedRows ?? [], {
+				getKey: rowKey,
+				isTombstone: (row) => !!row.deleted_at,
+				liveKeys: new Set((remoteLinks ?? []).map(linkKey).filter(Boolean))
+			});
+			const { kept, removedKeys } = applyRemoteRemovals(merge.merged, {
+				getKey: linkKey,
+				tombstones
+			});
+			const final = kept.filter((link) => !orphaned(link));
+			if (removedKeys.size || final.length !== merge.merged.length) {
+				merge.merged = final;
+				merge.changed = true;
+			}
+		};
+		pruneLinks(noteTaskLinkMerge, {
+			deletedRows: serverIndex.deletedNoteTaskLinks,
+			remoteLinks: remoteNoteTaskLinks,
+			rowKey: (row) => `${row.note_id}:${row.task_id}`,
+			linkKey: (link) => (link ? `${link.noteId}:${link.taskId}` : null),
+			orphaned: (link) => removedNotes.has(link.noteId) || removedTasks.has(link.taskId)
+		});
+		pruneLinks(noteGoalLinkMerge, {
+			deletedRows: serverIndex.deletedNoteGoalLinks,
+			remoteLinks: remoteNoteGoalLinks,
+			rowKey: (row) => `${row.note_id}:${row.goal_index}`,
+			linkKey: (link) => (link ? `${link.noteId}:${link.goalIndex}` : null),
+			orphaned: (link) => removedNotes.has(link.noteId)
+		});
+		pruneLinks(taskGoalLinkMerge, {
+			deletedRows: serverIndex.deletedTaskGoalLinks,
+			remoteLinks: remoteTaskGoalLinks,
+			rowKey: (row) => `${row.task_id}:${row.goal_index}`,
+			linkKey: (link) => (link ? `${link.taskId}:${link.goalIndex}` : null),
+			orphaned: (link) => removedTasks.has(link.taskId)
+		});
+
+		return { owner, presentTaskIds, presentNoteIds };
+	}
+
+	async _commitServerSeenIds(removals) {
+		if (!removals?.owner) return;
+		try {
+			await setServerSeenIds(removals.owner, 'tasks', removals.presentTaskIds);
+			await setServerSeenIds(removals.owner, 'notes', removals.presentNoteIds);
+		} catch (err) {
+			console.warn('Failed to record server ids:', err);
+		}
 	}
 
   isNative() {
@@ -2802,6 +2945,25 @@ class Store {
 
 	// --- Supabase IO ---
 
+	/**
+	 * Run a select page by page. PostgREST caps each response (1000 rows by
+	 * default on Supabase), so an unpaged select silently truncates.
+	 * `build` must return a fresh query builder each call.
+	 */
+	async _selectAllRows(build) {
+		const PAGE = 1000;
+		const rows = [];
+		for (let from = 0; ; from += PAGE) {
+			const { data, error } = await build()
+				.order('id', { ascending: true })
+				.range(from, from + PAGE - 1);
+			if (error) throw error;
+			if (data?.length) rows.push(...data);
+			if (!data || data.length < PAGE) break;
+		}
+		return rows;
+	}
+
 	async loadFromSupabase() {
 		if (!browser || !authStore.user || !supabase) return null;
 
@@ -2809,40 +2971,54 @@ class Store {
 			this.syncError = null;
 			const completedCutoffIso = getRecentlyCompletedCutoffIso();
 
+			const userId = authStore.user.id;
+			const live = (table) => () =>
+				supabase.from(table).select('*').eq('user_id', userId).is('deleted_at', null);
+			const deletedLinks = (table, columns) => () =>
+				supabase
+					.from(table)
+					.select(`id,${columns},updated_at,deleted_at`)
+					.eq('user_id', userId)
+					.not('deleted_at', 'is', null);
+
+			// Live rows feed the merge. The index queries (every task/note id, plus
+			// soft-deleted links) let the merge drop local copies of rows another
+			// device deleted or completed - see _applyServerRemovals.
 			const [
 				chartResult,
-				tasksResult,
-				notesResult,
-				noteTaskLinksResult,
-				noteGoalLinksResult,
-				taskGoalLinksResult
-			] =
-				await Promise.all([
-				supabase.from('harada_charts').select('*').eq('user_id', authStore.user.id).single(),
-				supabase
-					.from('tasks')
-					.select('*')
-					.eq('user_id', authStore.user.id)
-					.is('deleted_at', null)
-					.or(`status.eq.todo,and(status.eq.done,updated_at.gte."${completedCutoffIso}")`),
-				supabase.from('notes').select('*').eq('user_id', authStore.user.id).is('deleted_at', null),
-				supabase.from('note_task_links').select('*').eq('user_id', authStore.user.id).is('deleted_at', null),
-				supabase.from('note_goal_links').select('*').eq('user_id', authStore.user.id).is('deleted_at', null),
-				supabase.from('task_goal_links').select('*').eq('user_id', authStore.user.id).is('deleted_at', null)
+				taskRows,
+				noteRows,
+				noteTaskLinkRows,
+				noteGoalLinkRows,
+				taskGoalLinkRows,
+				taskIndexRows,
+				noteIndexRows,
+				deletedNoteTaskLinkRows,
+				deletedNoteGoalLinkRows,
+				deletedTaskGoalLinkRows
+			] = await Promise.all([
+				supabase.from('harada_charts').select('*').eq('user_id', userId).single(),
+				this._selectAllRows(() =>
+					live('tasks')().or(
+						`status.eq.todo,and(status.eq.done,updated_at.gte."${completedCutoffIso}")`
+					)
+				),
+				this._selectAllRows(live('notes')),
+				this._selectAllRows(live('note_task_links')),
+				this._selectAllRows(live('note_goal_links')),
+				this._selectAllRows(live('task_goal_links')),
+				this._selectAllRows(() =>
+					supabase.from('tasks').select('id,status,updated_at,deleted_at').eq('user_id', userId)
+				),
+				this._selectAllRows(() =>
+					supabase.from('notes').select('id,updated_at,deleted_at').eq('user_id', userId)
+				),
+				this._selectAllRows(deletedLinks('note_task_links', 'note_id,task_id')),
+				this._selectAllRows(deletedLinks('note_goal_links', 'note_id,goal_index')),
+				this._selectAllRows(deletedLinks('task_goal_links', 'task_id,goal_index'))
 			]);
 
 			const { data: chartData, error: chartError } = chartResult;
-			const { data: taskRows, error: tasksError } = tasksResult;
-			const { data: noteRows, error: notesError } = notesResult;
-			const { data: noteTaskLinkRows, error: noteTaskLinksError } = noteTaskLinksResult;
-			const { data: noteGoalLinkRows, error: noteGoalLinksError } = noteGoalLinksResult;
-			const { data: taskGoalLinkRows, error: taskGoalLinksError } = taskGoalLinksResult;
-
-			if (tasksError) throw tasksError;
-			if (notesError) throw notesError;
-			if (noteTaskLinksError) throw noteTaskLinksError;
-			if (noteGoalLinksError) throw noteGoalLinksError;
-			if (taskGoalLinksError) throw taskGoalLinksError;
 			if (chartError && chartError.code !== 'PGRST116') throw chartError;
 
 			const retainedTaskRows = filterRetainedTaskRows(taskRows || []);
@@ -2881,7 +3057,14 @@ class Store {
 				noteTaskLinks,
 				noteGoalLinks,
 				taskGoalLinks,
-				title: chartData?.title || 'My Harada Chart'
+				title: chartData?.title || 'My Harada Chart',
+				serverIndex: {
+					tasks: taskIndexRows,
+					notes: noteIndexRows,
+					deletedNoteTaskLinks: deletedNoteTaskLinkRows,
+					deletedNoteGoalLinks: deletedNoteGoalLinkRows,
+					deletedTaskGoalLinks: deletedTaskGoalLinkRows
+				}
 			};
 		} catch (err) {
 			console.error('Failed to load from Supabase:', err);
