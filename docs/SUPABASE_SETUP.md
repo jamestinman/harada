@@ -59,14 +59,53 @@ applied, the app logs one console warning and falls back to state-only sync.
 2. Make sure **Email** is enabled (it should be by default)
 3. Optional: Configure email templates under **Authentication** → **Email Templates**
 
-### Optional: Enable OAuth Providers
+### Google and Apple sign-in
 
-To enable Google, GitHub, or other OAuth providers:
+Both use the S0c13ty accounts we use for our other apps: the **S0c13ty** Google Cloud
+project (`s0c13ty`) and the **S0c13ty Ltd** Apple developer team (`X9Y64YWU3X`).
 
-1. Go to **Authentication** → **Providers**
-2. Enable the provider you want (e.g., Google)
-3. Follow the instructions to create OAuth credentials
-4. Paste your Client ID and Client Secret
+How it works in the app (`src/lib/socialAuth.js`):
+
+- **Web**: Supabase runs the OAuth redirect (`signInWithOAuth`).
+- **iOS and Android**: the native Google or Apple sheet (`@capgo/capacitor-social-login`)
+  returns an ID token, which goes to `supabase.auth.signInWithIdToken` with a nonce.
+- Electron shows no social buttons, and Android shows Google only.
+
+#### Google (S0c13ty Google Cloud project)
+
+1. In **APIs & Services → Credentials** for the S0c13ty project
+   (https://console.cloud.google.com/apis/credentials?project=s0c13ty), create OAuth client IDs.
+   Use this project, not Pullnote's, so the consent screen can carry Haradato's name:
+   - **Web application**. Authorised JavaScript origin: `https://www.haradato.com`.
+     Authorised redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`.
+   - **iOS**, bundle ID `com.haradato.app`.
+   - **Android**, package `com.haradato.app`, with the SHA-1 of the debug and release keystores
+     (`cd android && ./gradlew signingReport`).
+2. Check the OAuth consent screen shows Haradato's name, logo and domain.
+3. In `.env`, set `PUBLIC_GOOGLE_WEB_CLIENT_ID` and `PUBLIC_GOOGLE_IOS_CLIENT_ID`.
+4. In Xcode, **App target → Build Settings → User-Defined**, set `GOOGLE_IOS_REVERSED_CLIENT_ID`
+   to the reversed iOS client ID (`com.googleusercontent.apps.<…>`).
+5. In Supabase, **Authentication → Providers → Google**: enable it, paste the web client ID
+   and secret, and add the iOS and Android client IDs to **Authorized Client IDs**
+   (comma-separated after the web one). Leave **Skip nonce check** off.
+
+#### Apple (S0c13ty Ltd team)
+
+1. In **Certificates, Identifiers & Profiles → Identifiers**, turn on **Sign in with Apple**
+   for `com.haradato.app`. The entitlement is already in `ios/App/App/App.entitlements`.
+2. For web sign-in, create a **Services ID** (for example `com.haradato.web`), turn on Sign in
+   with Apple, and set domain `<project-ref>.supabase.co` and return URL
+   `https://<project-ref>.supabase.co/auth/v1/callback`.
+3. Use the existing S0c13ty key **AppleServerKey** (`K55YK778CC`, Sign in with Apple enabled)
+   to generate the client secret JWT. Supabase's Apple provider page links to a generator.
+   The secret expires after six months at most, so diary a renewal.
+4. In Supabase, **Authentication → Providers → Apple**: enable it, set **Client IDs** to
+   `com.haradato.app,com.haradato.web` and paste the secret JWT.
+
+#### Supabase URL configuration
+
+Under **Authentication → URL Configuration**, make sure `https://www.haradato.com/` and
+`http://localhost:5026/` are in **Redirect URLs**.
 
 ## 6. Enable Realtime (Optional but Recommended)
 

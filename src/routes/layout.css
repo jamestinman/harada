@@ -383,6 +383,45 @@ h4 {
   }
 }
 
+.auth-social {
+  @apply mb-4 flex flex-col gap-2;
+}
+
+.auth-social-button {
+  @apply flex w-full items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+/* Apple's guidelines: black button on light backgrounds, white on dark. */
+.auth-social-apple {
+  @apply border-black bg-black text-white hover:bg-slate-800;
+  .dark & {
+    @apply border-white bg-white text-black hover:bg-slate-200;
+  }
+}
+
+.auth-social-google {
+  @apply border-slate-300 bg-white text-slate-800 hover:bg-slate-50;
+  .dark & {
+    @apply border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700;
+  }
+}
+
+.auth-divider {
+  @apply mb-4 flex items-center gap-3 text-xs text-slate-500;
+  &::before,
+  &::after {
+    content: '';
+    @apply h-px flex-1 bg-slate-200;
+  }
+  .dark & {
+    @apply text-slate-400;
+    &::before,
+    &::after {
+      @apply bg-slate-700;
+    }
+  }
+}
+
 .auth-modal-alert-error {
   @apply mb-4 rounded p-3 bg-red-100 text-red-700;
   .dark & {
@@ -1467,6 +1506,18 @@ input:not([type="checkbox"]):not([type="radio"]), textarea {
   }
 }
 
+
+/* Inline task title editing: no box, so the row keeps its position and the
+   text simply becomes editable in place. Overrides the global input rule. */
+.task input.task-inline-title {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0.25rem 0 !important;
+  min-height: 1.5rem;
+  color: inherit !important;
+}
 
 /* select arrows (v) naturally style too far to right so we use a transparent padded border to give extra space, then apply an outline to gift a "border" back */
 select {

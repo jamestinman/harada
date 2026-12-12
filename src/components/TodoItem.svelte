@@ -584,7 +584,7 @@
 							saveTitle();
 						}
 					}}
-					class={`flex-1 px-2 py-1 text-base md:text-sm outline-none focus:border-violet-500 focus:ring-1 focus:ring-violet-500/50 ${
+					class={`task-inline-title flex-1 text-base md:text-sm ${
 						todo.status === 'done' ? 'line-through opacity-70' : ''
 					}`}
 					placeholder="Untitled"

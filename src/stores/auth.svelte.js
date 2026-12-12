@@ -5,6 +5,7 @@ import {
 	getOAuthRedirectUrl,
 	getPasswordRecoveryRedirectUrl
 } from '$lib/authRedirect.js';
+import { nativeSocialSignIn, usesNativeSocialLogin } from '$lib/socialAuth.js';
 
 const LAST_USER_KEY = 'harada_last_user';
 /** Read by hooks.server.js to send signed-in visitors from / straight to /harada. */
@@ -219,6 +220,10 @@ class AuthStore {
 				throw new Error('Supabase is not configured. Please set up your .env file.');
 			}
 
+			if (usesNativeSocialLogin()) {
+				return await this._signInWithNativeProvider(provider);
+			}
+
 			const redirectTo = getOAuthRedirectUrl();
 			const { data, error } = await supabase.auth.signInWithOAuth({
 				provider,
@@ -231,6 +236,38 @@ class AuthStore {
 			console.error('OAuth sign in error:', err);
 			this.error = err.message;
 			return { success: false, error: err.message };
+		}
+	}
+
+	/** iOS / Android: native Google or Apple sheet, then exchange its ID token with Supabase. */
+	async _signInWithNativeProvider(provider) {
+		this.loading = true;
+		try {
+			const native = await nativeSocialSignIn(provider);
+			if (!native) return { success: false, cancelled: true };
+
+			const { data, error } = await supabase.auth.signInWithIdToken({
+				provider,
+				token: native.idToken,
+				nonce: native.nonce
+			});
+			if (error) throw error;
+
+			let user = data?.session?.user;
+			if (user && native.fullName && !user.user_metadata?.full_name) {
+				const { data: updated } = await supabase.auth.updateUser({
+					data: { full_name: native.fullName }
+				});
+				if (updated?.user) user = updated.user;
+			}
+
+			if (data?.session) {
+				this._applySession({ ...data.session, user });
+				this._persistLastKnownUser(user);
+			}
+			return { success: true };
+		} finally {
+			this.loading = false;
 		}
 	}
 
