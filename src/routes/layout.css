@@ -388,7 +388,13 @@ h4 {
 }
 
 .auth-social-button {
-  @apply flex w-full items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  @apply flex h-10 w-full items-center justify-center gap-2 rounded-md border px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+/* Google's own button (web). Google renders it in an iframe at a fixed 40px height. */
+.auth-google-web {
+  @apply flex min-h-10 w-full justify-center;
+  color-scheme: normal;
 }
 
 /* Apple's guidelines: black button on light backgrounds, white on dark. */

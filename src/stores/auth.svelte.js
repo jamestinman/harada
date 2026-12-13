@@ -2,10 +2,9 @@ import { supabase } from '$lib/supabaseClient.js';
 import { browser } from '$app/environment';
 import {
 	getEmailConfirmationRedirectUrl,
-	getOAuthRedirectUrl,
 	getPasswordRecoveryRedirectUrl
 } from '$lib/authRedirect.js';
-import { nativeSocialSignIn, usesNativeSocialLogin } from '$lib/socialAuth.js';
+import { socialSignIn } from '$lib/socialAuth.js';
 
 const LAST_USER_KEY = 'harada_last_user';
 /** Read by hooks.server.js to send signed-in visitors from / straight to /harada. */
@@ -212,51 +211,36 @@ class AuthStore {
 		}
 	}
 
-	async signInWithOAuth(provider) {
+	/**
+	 * Google or Apple sign-in through the provider's own UI (see $lib/socialAuth.js).
+	 * Pass `token` when the UI has already run, as Google's web button does.
+	 * @param {'google' | 'apple'} provider
+	 * @param {import('$lib/socialAuth.js').SocialToken} [token]
+	 */
+	async signInWithProvider(provider, token) {
 		try {
 			this.error = null;
-
 			if (!supabase) {
 				throw new Error('Supabase is not configured. Please set up your .env file.');
 			}
 
-			if (usesNativeSocialLogin()) {
-				return await this._signInWithNativeProvider(provider);
-			}
+			const social = token ?? (await socialSignIn(provider));
+			if (!social) return { success: false, cancelled: true };
 
-			const redirectTo = getOAuthRedirectUrl();
-			const { data, error } = await supabase.auth.signInWithOAuth({
-				provider,
-				...(redirectTo ? { options: { redirectTo } } : {})
-			});
-
-			if (error) throw error;
-			return { success: true };
-		} catch (err) {
-			console.error('OAuth sign in error:', err);
-			this.error = err.message;
-			return { success: false, error: err.message };
-		}
-	}
-
-	/** iOS / Android: native Google or Apple sheet, then exchange its ID token with Supabase. */
-	async _signInWithNativeProvider(provider) {
-		this.loading = true;
-		try {
-			const native = await nativeSocialSignIn(provider);
-			if (!native) return { success: false, cancelled: true };
-
+			this.loading = true;
+			// Supabase checks the token with Google or Apple. If a user with the same email
+			// already exists, it adds this sign-in to that account instead of creating one.
 			const { data, error } = await supabase.auth.signInWithIdToken({
 				provider,
-				token: native.idToken,
-				nonce: native.nonce
+				token: social.idToken,
+				nonce: social.nonce
 			});
 			if (error) throw error;
 
 			let user = data?.session?.user;
-			if (user && native.fullName && !user.user_metadata?.full_name) {
+			if (user && social.fullName && !user.user_metadata?.full_name) {
 				const { data: updated } = await supabase.auth.updateUser({
-					data: { full_name: native.fullName }
+					data: { full_name: social.fullName }
 				});
 				if (updated?.user) user = updated.user;
 			}
@@ -266,6 +250,10 @@ class AuthStore {
 				this._persistLastKnownUser(user);
 			}
 			return { success: true };
+		} catch (err) {
+			console.error(`${provider} sign in error:`, err);
+			this.error = err.message;
+			return { success: false, error: err.message };
 		} finally {
 			this.loading = false;
 		}

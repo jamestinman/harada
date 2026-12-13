@@ -17,6 +17,15 @@ import {
 } from '$lib/LocalHaradaDb.js';
 import { applyRemoteRemovals, buildTombstoneMap } from '$lib/syncRemovals.js';
 import {
+	getTodayKey,
+	isTodayTask,
+	buildTodayList,
+	buildLeftoverList,
+	countOpenTodayTasks,
+	getTodayOrderingAtEnd,
+	reorderTodayList
+} from '$lib/today.js';
+import {
 	CHART_EVENT_OPS,
 	chartEventOpLabel,
 	createChartEvent,
@@ -29,6 +38,7 @@ import { supabase } from '$lib/supabaseClient.js';
 import { clearedCell, isChartUnset, resolveGridCell } from '$lib/haradaGridUtils.js';
 import { synthStore } from './synth.svelte.js';
 import {
+	defaultTodo,
 	buildGoalListMeta,
 	buildCustomListMeta,
 	updateGoalTimestamp,
@@ -242,6 +252,8 @@ class Store {
 
 	/** Sidebar task search. The new-task field does not write here. */
 	todoWorkspaceQuery = $state('');
+	/** Today's date as YYYY-MM-DD (day changes at 3am). Refreshed every minute and on return to the app. */
+	todayKey = $state(getTodayKey());
 
 	/**
 	 * Mobile todo: true when the TASKS goal-list drawer is showing (not task content).
@@ -386,6 +398,10 @@ class Store {
 
 	constructor() {
 		if (!browser) return;
+		setInterval(() => this.refreshTodayKey(), 60 * 1000);
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible') this.refreshTodayKey();
+		});
 		const savedTheme = localGet('theme', 'auto');
 		this.setTheme(savedTheme);
 		this._updateSystemThemePreference();
@@ -3253,7 +3269,9 @@ class Store {
 					: createdAt,
 			createdAt,
 			updatedAt,
-			activeAt: row.active_at ? new Date(row.active_at).getTime() : null
+			activeAt: row.active_at ? new Date(row.active_at).getTime() : null,
+			todayDate: row.today_date ?? null,
+			todayOrdering: row.today_ordering ?? null
 		});
 	}
 
@@ -3293,6 +3311,8 @@ class Store {
 				typeof normalized.activeAt === 'number' && Number.isFinite(normalized.activeAt)
 					? new Date(normalized.activeAt).toISOString()
 					: null,
+			today_date: normalized.todayDate ?? null,
+			today_ordering: normalized.todayOrdering ?? null,
 			deleted_at: null
 		};
 	}
@@ -3566,6 +3586,115 @@ class Store {
 				t.status !== 'done' &&
 				todoBelongsToGoalView(t, PINNED_GOAL_INDEX, taskGoalKeySet)
 		).length;
+	}
+
+	// --- Today ---
+
+	refreshTodayKey() {
+		const key = getTodayKey();
+		if (key !== this.todayKey) this.todayKey = key;
+	}
+
+	getTodayList() {
+		return buildTodayList(this.harada_chart.todos, this.todayKey);
+	}
+
+	getLeftoverTodayList() {
+		return buildLeftoverList(this.harada_chart.todos, this.todayKey);
+	}
+
+	getTodayOpenCount() {
+		return countOpenTodayTasks(this.harada_chart.todos, this.todayKey);
+	}
+
+	isTaskInToday(taskId) {
+		const todo = (this.harada_chart.todos ?? []).find((t) => t.id === taskId);
+		return isTodayTask(todo, this.todayKey);
+	}
+
+	/**
+	 * Change Today fields on several tasks at once. Today is a plan, not a use of the task,
+	 * so `activeAt` is left alone and All Tasks keeps its order.
+	 */
+	_patchTodayFields(patchesById) {
+		if (!patchesById || patchesById.size === 0) return;
+		const ts = Date.now();
+		this.harada_chart = {
+			...this.harada_chart,
+			todos: this.harada_chart.todos.map((t) =>
+				patchesById.has(t.id)
+					? // Pin the recency explicitly: older tasks have no activeAt and would
+						// otherwise fall back to updatedAt, which this change moves.
+						{ ...t, ...patchesById.get(t.id), activeAt: getTodoRecency(t), updatedAt: ts }
+					: t
+			)
+		};
+		for (const id of patchesById.keys()) this._markTaskDirty(id);
+		this.queueSave();
+	}
+
+	/** Add tasks to the end of Today, in the order given. Tasks already in Today are left where they are. */
+	addTasksToToday(taskIds) {
+		const ids = (taskIds ?? []).filter(Boolean);
+		if (ids.length === 0) return;
+		const todayList = this.getTodayList();
+		const inToday = new Set(todayList.map((t) => t.id));
+		const known = new Set((this.harada_chart.todos ?? []).map((t) => t.id));
+		let ordering = getTodayOrderingAtEnd(todayList);
+		const patches = new Map();
+		for (const id of ids) {
+			if (inToday.has(id) || !known.has(id) || patches.has(id)) continue;
+			patches.set(id, { todayDate: this.todayKey, todayOrdering: ordering });
+			ordering += 1024;
+		}
+		this._patchTodayFields(patches);
+	}
+
+	addTaskToToday(taskId) {
+		this.addTasksToToday([taskId]);
+	}
+
+	removeTasksFromToday(taskIds) {
+		const patches = new Map();
+		for (const id of taskIds ?? []) {
+			if (id) patches.set(id, { todayDate: null, todayOrdering: null });
+		}
+		this._patchTodayFields(patches);
+	}
+
+	removeTaskFromToday(taskId) {
+		this.removeTasksFromToday([taskId]);
+	}
+
+	toggleTaskInToday(taskId) {
+		if (this.isTaskInToday(taskId)) this.removeTaskFromToday(taskId);
+		else this.addTaskToToday(taskId);
+	}
+
+	/** Move a task to `targetIndex` within Today. */
+	moveTaskInToday(taskId, targetIndex) {
+		const updates = reorderTodayList(this.getTodayList(), taskId, targetIndex);
+		const patches = new Map();
+		for (const [id, todayOrdering] of updates) patches.set(id, { todayOrdering });
+		this._patchTodayFields(patches);
+	}
+
+	/** Create a task with no goal, planned for today, at the end of Today. */
+	createTodayTask(title) {
+		const trimmed = typeof title === 'string' ? title.trim() : '';
+		if (!trimmed) return null;
+		const todo = {
+			...defaultTodo(),
+			...buildGoalListMeta(null),
+			parentId: null,
+			title: trimmed,
+			todayDate: this.todayKey,
+			todayOrdering: getTodayOrderingAtEnd(this.getTodayList())
+		};
+		this.harada_chart = { ...this.harada_chart, todos: [...this.harada_chart.todos, todo] };
+		this.ensureNoGoalTaskLink(todo.id, { ordering: todo.ordering, parentId: null });
+		this.registerTodoMutation(todo.id, { immediate: true });
+		return todo;
 	}
 
 	normalizeGoalViewOrderings(goalIndex, parentId = null) {
@@ -3986,8 +4115,16 @@ class Store {
 			return;
 		}
 
+		// A pinned task carried over from an earlier day is stamped with today's date when it is
+		// completed, so it stays in Today, struck through, until the day ends.
+		const todayStamp =
+			nextStatus === 'done' && isTodayTask(todo, this.todayKey) && todo.todayDate !== this.todayKey
+				? { todayDate: this.todayKey }
+				: null;
 		const nextTodos = previousTodos.map((t) =>
-			t.id === id ? { ...t, status: nextStatus, activeAt: Date.now(), updatedAt: Date.now() } : t
+			t.id === id
+				? { ...t, ...todayStamp, status: nextStatus, activeAt: Date.now(), updatedAt: Date.now() }
+				: t
 		);
 		this.harada_chart = { ...this.harada_chart, todos: nextTodos };
 		this._markTaskDirty(id);

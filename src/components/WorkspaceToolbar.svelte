@@ -16,6 +16,8 @@
 		showPrimaryAction = true,
 		composeTabDefault = 'task',
 		onQuickAdd = null,
+		/** Keys typed in the search box (Today uses this to add or create on Enter). */
+		onSearchKeydown = undefined,
 		onNew = null,
 		trailing = undefined
 	} = $props();
@@ -72,6 +74,7 @@
 			<ClearableTextInput
 				bind:value={searchText}
 				placeholder={searchPlaceholder}
+				onkeydown={onSearchKeydown}
 				class={inputClass}
 				clearLabel="Clear search"
 			/>
@@ -123,6 +126,7 @@
 				<ClearableTextInput
 					bind:value={searchText}
 					placeholder={searchPlaceholder}
+					onkeydown={onSearchKeydown}
 					class="{inputClass} w-full"
 					clearLabel="Clear search"
 				/>

@@ -72,6 +72,12 @@ const GOOGLE_CONNECT = [
 	'https://*.doubleclick.net',
 	'https://*.googlesyndication.com'
 ];
+/** Google and Apple sign-in on the website (see src/lib/socialAuth.js). */
+const SIGN_IN_SCRIPT = ['https://accounts.google.com/gsi/client', 'https://appleid.cdn-apple.com'];
+const SIGN_IN_STYLE = ['https://accounts.google.com/gsi/style'];
+const SIGN_IN_CONNECT = ['https://accounts.google.com/gsi/'];
+const SIGN_IN_FRAME = ['https://accounts.google.com/gsi/', 'https://appleid.apple.com'];
+
 /** Conversion tracking drops an iframe; without this default-src blocks it. */
 const GOOGLE_FRAME = [
 	'https://*.doubleclick.net',
@@ -90,9 +96,10 @@ function cspDirectives() {
 		// http://localhost (Android), so those must be reachable as well as 'self'.
 		connectSrc.push('capacitor://localhost', 'http://localhost', 'https://localhost');
 	} else {
-		scriptSrc.push(...GOOGLE_SCRIPT);
-		connectSrc.push(...GOOGLE_CONNECT);
-		frameSrc.push(...GOOGLE_FRAME);
+		scriptSrc.push(...GOOGLE_SCRIPT, ...SIGN_IN_SCRIPT);
+		styleSrc.push(...SIGN_IN_STYLE);
+		connectSrc.push(...GOOGLE_CONNECT, ...SIGN_IN_CONNECT);
+		frameSrc.push(...GOOGLE_FRAME, ...SIGN_IN_FRAME);
 	}
 
 	return {

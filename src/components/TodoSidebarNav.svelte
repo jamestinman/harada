@@ -1,6 +1,7 @@
 <script>
 	import { page } from '$app/state';
-	import { Archive } from 'lucide-svelte';
+	import { Archive, Sun } from 'lucide-svelte';
+	import { store } from '$stores/store.svelte.js';
 
 	let {
 		goalMenuItems = [],
@@ -15,6 +16,8 @@
 	const pinnedHref = '/todo/Z1';
 	const isPinnedActive = $derived(activeGoalIndex === -1);
 	const isArchiveActive = $derived(page.url.pathname.startsWith('/trash'));
+	const isTodayActive = $derived(page.url.pathname.replace(/\/+$/, '') === '/todo/today');
+	const todayCount = $derived(store.getTodayOpenCount());
 
 	function isMainGoalIndex(goalIndex) {
 		if (typeof goalIndex !== 'number' || goalIndex < 0 || goalIndex > 80) return false;
@@ -25,6 +28,23 @@
 </script>
 
 <div class="relative ml-2 border-l border-slate-200/50 pl-2 dark:border-slate-700/40 space-y-0.5">
+	<a
+		href="/todo/today"
+		onclick={() => onGoalClick?.()}
+		class={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm font-semibold transition ${
+			isTodayActive
+				? 'bg-violet-500/20 text-violet-800 dark:bg-violet-500/25 dark:text-violet-200'
+				: 'text-slate-700 hover:bg-slate-500/10 dark:text-slate-200 dark:hover:bg-white/5'
+		}`}
+		aria-current={isTodayActive ? 'page' : undefined}
+	>
+		<span class="flex items-center gap-1.5">
+			<Sun class="h-3.5 w-3.5 shrink-0 text-amber-500" strokeWidth={2.25} />
+			Today
+		</span>
+		<span class="text-xs opacity-50">{todayCount}</span>
+	</a>
+
 	{#if onAllTasksClick}
 		<button
 			type="button"

@@ -13,10 +13,14 @@ function sanitizePath(raw, prefix, fallback) {
 	return raw;
 }
 
+/** Whether the Tasks workspace has been opened since the app started. */
+let tasksVisitedThisSession = false;
+
 /** Remember last URL while inside each workspace (called from root layout on navigation). */
 export function persistWorkspacePath(pathname) {
 	if (!browser) return;
 	if (pathname.startsWith('/todo')) {
+		tasksVisitedThisSession = true;
 		localSet(WORKSPACE_KEYS.todoPath, pathname);
 	} else if (pathname.startsWith('/notes')) {
 		localSet(WORKSPACE_KEYS.notesPath, pathname);
@@ -25,6 +29,25 @@ export function persistWorkspacePath(pathname) {
 
 export function resumePathTodo() {
 	return sanitizePath(localGet(WORKSPACE_KEYS.todoPath, '/todo'), '/todo', '/todo');
+}
+
+/**
+ * Where the Tasks button goes. The first visit of a session opens Today when it has open
+ * tasks; after that it returns to the last task page, so moving between workspaces is not
+ * interrupted.
+ */
+export function entryPathTodo(todayHasTasks = false) {
+	if (todayHasTasks && !tasksVisitedThisSession) return '/todo/today';
+	return resumePathTodo();
+}
+
+let launchTodayChecked = false;
+
+/** True the first time it is called in an app session, false afterwards. */
+export function claimLaunchTodayCheck() {
+	if (launchTodayChecked) return false;
+	launchTodayChecked = true;
+	return true;
 }
 
 export function resumePathNotes() {

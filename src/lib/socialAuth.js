@@ -4,17 +4,25 @@ import { env } from '$env/dynamic/public';
 /**
  * Google and Apple sign-in.
  *
- * On the web, Supabase runs the whole OAuth redirect (see authStore.signInWithOAuth).
- * In the iOS and Android apps a redirect would leave the app, so the native SDKs
- * (via @capgo/capacitor-social-login) produce an ID token instead, which we hand to
- * supabase.auth.signInWithIdToken.
+ * Every platform signs in with the provider's own UI and ends with an ID token, which
+ * authStore hands to supabase.auth.signInWithIdToken. Supabase never runs a redirect,
+ * so its project URL never appears on Google's or Apple's screens, and no OAuth client
+ * secret is needed (so there is no Apple secret to renew).
  *
- * Both providers use the S0c13ty accounts: the S0c13ty Google Cloud project for the
- * OAuth client IDs and the S0c13ty Ltd Apple team for Sign in with Apple.
- * Setup steps: docs/SUPABASE_SETUP.md, "Google and Apple sign-in".
+ * - iOS / Android: native SDKs via @capgo/capacitor-social-login.
+ * - Web: Google Identity Services (Google's own rendered button) and Sign in with Apple JS
+ *   (popup). Both need the page's origin registered with the provider.
+ *
+ * Google's OAuth clients live in the Haradato Google Cloud project; Sign in with Apple
+ * uses the S0c13ty Ltd Apple team. Setup steps: docs/SUPABASE_SETUP.md.
  */
 
 /** @typedef {'google' | 'apple'} SocialProvider */
+/** @typedef {{ idToken: string, nonce: string, fullName: string }} SocialToken */
+
+const GOOGLE_WEB_CLIENT_ID = () => env.PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
+const GOOGLE_IOS_CLIENT_ID = () => env.PUBLIC_GOOGLE_IOS_CLIENT_ID || '';
+const APPLE_SERVICES_ID = () => env.PUBLIC_APPLE_SERVICES_ID || '';
 
 function platform() {
 	try {
@@ -24,68 +32,90 @@ function platform() {
 	}
 }
 
-/** True when sign-in should go through the native SDK rather than a web redirect. */
+/** True when sign-in goes through the native SDKs rather than browser scripts. */
 export function usesNativeSocialLogin() {
 	const p = platform();
 	return p === 'ios' || p === 'android';
 }
 
 /**
- * Providers to offer on this platform. Electron is left out: a web redirect would
- * land on the website, not back in the desktop app. Apple is left out on Android,
- * where it would need a separate web flow and Apple does not require it.
+ * Providers to offer on this platform. Electron is left out: Google and Apple only
+ * accept registered https origins, and the desktop app has none. Apple is left out on
+ * Android, where it would need a web flow and Apple does not require it.
  * @returns {SocialProvider[]}
  */
 export function availableSocialProviders() {
+	if (typeof window === 'undefined') return [];
 	const p = platform();
-	if (p === 'web' || p === 'ios') return ['apple', 'google'];
-	if (p === 'android') return env.PUBLIC_GOOGLE_WEB_CLIENT_ID ? ['google'] : [];
-	return [];
+	/** @type {SocialProvider[]} */
+	const list = [];
+	if (p === 'ios') {
+		list.push('apple');
+		if (GOOGLE_IOS_CLIENT_ID()) list.push('google');
+	} else if (p === 'android') {
+		if (GOOGLE_WEB_CLIENT_ID()) list.push('google');
+	} else if (p === 'web') {
+		// Apple only returns to registered https pages, so it cannot work on http://localhost.
+		if (APPLE_SERVICES_ID() && window.location.protocol === 'https:') list.push('apple');
+		if (GOOGLE_WEB_CLIENT_ID()) list.push('google');
+	}
+	return list;
 }
 
-let initialized = false;
+/** Random nonce plus its SHA-256 hex digest. The provider gets the hash; Supabase gets the raw value. */
+async function makeNonce() {
+	const hex = (/** @type {Uint8Array} */ bytes) =>
+		Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+	const raw = hex(crypto.getRandomValues(new Uint8Array(32)));
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+	return { raw, hashed: hex(new Uint8Array(digest)) };
+}
 
-async function loadPlugin() {
+/** Read the claims of a JWT without verifying it (Supabase does the verifying). */
+function jwtClaims(token) {
+	try {
+		const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+		return JSON.parse(decodeURIComponent(escape(atob(part))));
+	} catch {
+		return {};
+	}
+}
+
+function isCancel(err) {
+	const msg = String(/** @type {any} */ (err)?.message ?? /** @type {any} */ (err)?.error ?? err).toLowerCase();
+	return msg.includes('cancel') || msg.includes('popup_closed');
+}
+
+/* ------------------------------------------------------------------ native */
+
+let nativeInitialized = false;
+
+async function nativePlugin() {
 	const { SocialLogin } = await import('@capgo/capacitor-social-login');
-	if (!initialized) {
-		const webClientId = env.PUBLIC_GOOGLE_WEB_CLIENT_ID || undefined;
-		const iOSClientId = env.PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined;
+	if (!nativeInitialized) {
 		/** @type {any} */
 		const options = { apple: {} };
-		if (webClientId || iOSClientId) {
+		if (GOOGLE_WEB_CLIENT_ID() || GOOGLE_IOS_CLIENT_ID()) {
 			options.google = {
-				webClientId,
-				iOSClientId,
-				iOSServerClientId: webClientId,
+				webClientId: GOOGLE_WEB_CLIENT_ID() || undefined,
+				iOSClientId: GOOGLE_IOS_CLIENT_ID() || undefined,
+				iOSServerClientId: GOOGLE_WEB_CLIENT_ID() || undefined,
 				mode: 'online'
 			};
 		}
 		await SocialLogin.initialize(options);
-		initialized = true;
+		nativeInitialized = true;
 	}
 	return SocialLogin;
 }
 
-/** Random nonce, plus its SHA-256 hex digest. The provider gets the hash; Supabase gets the raw value. */
-async function makeNonce() {
-	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	const raw = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
-	const hashed = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-	return { raw, hashed };
-}
-
 /**
- * Run the native Google or Apple sign-in sheet.
+ * Native Google or Apple sheet (iOS / Android).
  * @param {SocialProvider} provider
- * @returns {Promise<{ idToken: string, nonce: string, fullName: string } | null>} null if the user cancelled
+ * @returns {Promise<SocialToken | null>} null if the user cancelled
  */
-export async function nativeSocialSignIn(provider) {
-	if (provider === 'google' && !env.PUBLIC_GOOGLE_WEB_CLIENT_ID) {
-		throw new Error('Google sign-in is not configured (PUBLIC_GOOGLE_WEB_CLIENT_ID is missing).');
-	}
-
-	const SocialLogin = await loadPlugin();
+async function nativeSignIn(provider) {
+	const SocialLogin = await nativePlugin();
 	const nonce = await makeNonce();
 
 	/** @type {any} */
@@ -97,14 +127,12 @@ export async function nativeSocialSignIn(provider) {
 				: { provider: 'google', options: { scopes: ['email', 'profile'], nonce: nonce.hashed } }
 		);
 	} catch (err) {
-		const msg = String(/** @type {any} */ (err)?.message ?? err).toLowerCase();
-		if (msg.includes('cancel')) return null;
+		if (isCancel(err)) return null;
 		throw err;
 	}
 
 	const result = res?.result ?? {};
-	const idToken = result.idToken;
-	if (!idToken) throw new Error(`No ID token returned from ${provider} sign-in.`);
+	if (!result.idToken) throw new Error(`No ID token returned from ${provider} sign-in.`);
 
 	// Apple only sends the user's name on the very first sign-in, so capture it now.
 	const profile = result.profile ?? {};
@@ -113,5 +141,123 @@ export async function nativeSocialSignIn(provider) {
 			? [profile.givenName, profile.familyName].filter(Boolean).join(' ')
 			: (profile.name ?? '');
 
-	return { idToken, nonce: nonce.raw, fullName };
+	return { idToken: result.idToken, nonce: nonce.raw, fullName };
+}
+
+/* --------------------------------------------------------------------- web */
+
+/** @type {Map<string, Promise<void>>} */
+const scripts = new Map();
+
+function loadScript(src) {
+	if (!scripts.has(src)) {
+		scripts.set(
+			src,
+			new Promise((resolve, reject) => {
+				const el = document.createElement('script');
+				el.src = src;
+				el.async = true;
+				el.onload = () => resolve();
+				el.onerror = () => {
+					scripts.delete(src);
+					reject(new Error(`Could not load ${new URL(src).host}. Check your connection.`));
+				};
+				document.head.appendChild(el);
+			})
+		);
+	}
+	return /** @type {Promise<void>} */ (scripts.get(src));
+}
+
+/**
+ * Render Google's own "Continue with Google" button (Google Identity Services).
+ * Google only allows its rendered button to open the sign-in popup, so on the web
+ * the modal shows this instead of our own button.
+ *
+ * @param {HTMLElement} el container to render into
+ * @param {{ dark: boolean, onToken: (token: SocialToken) => void, onError: (err: Error) => void }} opts
+ */
+export async function renderGoogleButton(el, { dark, onToken, onError }) {
+	await loadScript('https://accounts.google.com/gsi/client');
+	const nonce = await makeNonce();
+	const google = /** @type {any} */ (window).google;
+
+	google.accounts.id.initialize({
+		client_id: GOOGLE_WEB_CLIENT_ID(),
+		nonce: nonce.hashed,
+		ux_mode: 'popup',
+		auto_select: false,
+		cancel_on_tap_outside: true,
+		use_fedcm_for_button: true,
+		callback: (/** @type {{ credential?: string }} */ response) => {
+			const idToken = response?.credential;
+			if (!idToken) {
+				onError(new Error('Google did not return a sign-in token.'));
+				return;
+			}
+			onToken({ idToken, nonce: nonce.raw, fullName: jwtClaims(idToken).name ?? '' });
+		}
+	});
+
+	el.replaceChildren();
+	google.accounts.id.renderButton(el, {
+		type: 'standard',
+		theme: dark ? 'filled_black' : 'outline',
+		size: 'large',
+		text: 'continue_with',
+		shape: 'rectangular',
+		logo_alignment: 'center',
+		width: Math.min(400, Math.max(200, Math.round(el.clientWidth || 400)))
+	});
+}
+
+/**
+ * Sign in with Apple JS in a popup. Apple requires an https return URL registered on
+ * the Services ID, so this does not work on http://localhost.
+ * @returns {Promise<SocialToken | null>} null if the user cancelled
+ */
+async function webAppleSignIn() {
+	await loadScript(
+		'https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_GB/appleid.auth.js'
+	);
+	const nonce = await makeNonce();
+	const AppleID = /** @type {any} */ (window).AppleID;
+
+	AppleID.auth.init({
+		clientId: APPLE_SERVICES_ID(),
+		scope: 'name email',
+		redirectURI: `${window.location.origin}/`,
+		nonce: nonce.hashed,
+		usePopup: true
+	});
+
+	/** @type {any} */
+	let res;
+	try {
+		res = await AppleID.auth.signIn();
+	} catch (err) {
+		if (isCancel(err)) return null;
+		throw new Error(/** @type {any} */ (err)?.error ?? 'Apple sign-in failed');
+	}
+
+	const idToken = res?.authorization?.id_token;
+	if (!idToken) throw new Error('Apple did not return a sign-in token.');
+	const name = res?.user?.name ?? {};
+	return {
+		idToken,
+		nonce: nonce.raw,
+		fullName: [name.firstName, name.lastName].filter(Boolean).join(' ')
+	};
+}
+
+/**
+ * Run the provider's sign-in UI. Google on the web is not handled here: it goes
+ * through renderGoogleButton, because only Google's own button may open its popup.
+ * @param {SocialProvider} provider
+ * @returns {Promise<SocialToken | null>} null if the user cancelled
+ */
+export async function socialSignIn(provider) {
+	if (usesNativeSocialLogin()) return nativeSignIn(provider);
+	if (provider === 'apple') return webAppleSignIn();
+	throw new Error('Use the Google button to sign in with Google.');
 }

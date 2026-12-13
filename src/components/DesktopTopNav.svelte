@@ -1,7 +1,7 @@
 <script>
 	import { page } from '$app/state';
 	import {
-		resumePathTodo,
+		entryPathTodo,
 		websiteNavActiveSection,
 		workspaceNavActiveSection
 	} from '$lib/workspaceNavResume.js';
@@ -21,7 +21,7 @@
 
 	const todoResumeHref = $derived.by(() => {
 		void page.url.pathname;
-		return resumePathTodo();
+		return entryPathTodo(store.getTodayOpenCount() > 0);
 	});
 
 	const activeWorkspace = $derived(workspaceNavActiveSection(page.url.pathname));

@@ -17,7 +17,7 @@
 	import PlaybackControlBar from '$components/PlaybackControlBar.svelte';
 	import UndoToast from '$components/UndoToast.svelte';
 	import { playback } from '$stores/playback.svelte.js';
-	import { persistWorkspacePath } from '$lib/workspaceNavResume.js';
+	import { persistWorkspacePath, claimLaunchTodayCheck } from '$lib/workspaceNavResume.js';
 	import '../layout.css';
 
 	let { children } = $props();
@@ -47,6 +47,16 @@
 		if (userId === lastAuthUserId) return;
 		lastAuthUserId = userId;
 		store.handleAuthChange();
+	});
+
+	// Open on Today when it has open tasks. This runs once, when local data first loads, and only
+	// if the app is still on its landing page (the chart), so it never pulls anyone away from
+	// something they opened deliberately.
+	$effect(() => {
+		if (!browser || store.isBootstrapping || !claimLaunchTodayCheck()) return;
+		if (page.url.pathname.replace(/\/+$/, '') !== '/harada') return;
+		if (page.url.search) return;
+		if (store.getTodayOpenCount() > 0) goto('/todo/today', { replaceState: true });
 	});
 
 	// Remember last To-Do / Notes URLs after each navigation (more reliable than tracking page in an effect).

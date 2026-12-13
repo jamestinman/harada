@@ -16,7 +16,7 @@
 	import NoteHybridMarkdownEditor from './NoteHybridMarkdownEditor.svelte';
 	import SpeechPlayButton from './SpeechPlayButton.svelte';
 	import { playback } from '$stores/playback.svelte.js';
-	import { ArrowRightToLine, ArrowLeftFromLine, ChevronDown, Check, Pin, SquarePen } from 'lucide-svelte';
+	import { ArrowRightToLine, ArrowLeftFromLine, ChevronDown, Check, Pin, SquarePen, Sun } from 'lucide-svelte';
 
 	let { 
 		todo,
@@ -93,6 +93,12 @@
 			.trim();
 	});
 	const isPinned = $derived(todo.pinned === true);
+	const isInToday = $derived.by(() => {
+		void todo.todayDate;
+		void todo.pinned;
+		void todo.status;
+		return store.isTaskInToday(todo.id);
+	});
 	const isEmptyTitle = $derived(!todo.title || todo.title.trim() === '');
 	const isNewEmptyTodo = $derived(
 		isEmptyTitle && todo.createdAt && Date.now() - todo.createdAt < 1000
@@ -132,6 +138,11 @@
 
 	function handleCheckbox() {
 		onToggleStatus();
+	}
+
+	function toggleToday(e) {
+		e?.stopPropagation?.();
+		store.toggleTaskInToday(todo.id);
 	}
 
 	function togglePinned(e) {
@@ -708,6 +719,27 @@
 		<button
 			type="button"
 			onpointerdown={(e) => e.stopPropagation()}
+			onclick={toggleToday}
+			class={`flex-shrink-0 rounded p-1 transition ${
+				isInToday
+					? 'text-amber-500 hover:bg-amber-500/15 hover:text-amber-400'
+					: isHighlighted
+						? '!text-black hover:!text-black hover:bg-black/10'
+						: 'text-slate-500 hover:bg-slate-700/50 hover:text-slate-300'
+			}`}
+			title={isInToday ? 'Remove from Today' : 'Add to Today'}
+			aria-label={isInToday ? 'Remove from Today' : 'Add to Today'}
+			aria-pressed={isInToday}
+		>
+			<Sun
+				class={`h-4 w-4 ${isInToday ? '' : 'opacity-60'}`}
+				strokeWidth={2}
+				fill={isInToday ? 'currentColor' : 'none'}
+			/>
+		</button>
+		<button
+			type="button"
+			onpointerdown={(e) => e.stopPropagation()}
 			onclick={togglePinned}
 			class={`flex-shrink-0 rounded p-1 transition ${
 				isPinned
@@ -762,6 +794,24 @@
 				/>
 				{@render todoUrlRow(true)}
 			</div>
+			<button
+				type="button"
+				onclick={toggleToday}
+				class={`flex-shrink-0 rounded p-1.5 transition ${
+					isInToday
+						? 'text-amber-500 hover:bg-amber-500/15 hover:text-amber-400'
+						: 'text-slate-500 hover:bg-slate-700/50 hover:text-slate-300'
+				}`}
+				title={isInToday ? 'Remove from Today' : 'Add to Today'}
+				aria-label={isInToday ? 'Remove from Today' : 'Add to Today'}
+				aria-pressed={isInToday}
+			>
+				<Sun
+					class={`h-4 w-4 ${isInToday ? '' : 'opacity-60'}`}
+					strokeWidth={2}
+					fill={isInToday ? 'currentColor' : 'none'}
+				/>
+			</button>
 			<button
 				type="button"
 				onclick={togglePinned}
@@ -842,6 +892,24 @@
 					placeholder="Task title"
 					class={`task-edit-title flex-1 ${todo.status === 'done' ? 'line-through opacity-70' : ''}`}
 				/>
+				<button
+					type="button"
+					onclick={toggleToday}
+					class={`flex-shrink-0 rounded p-1.5 transition ${
+						isInToday
+							? 'text-amber-500 hover:bg-amber-500/15 hover:text-amber-400'
+							: 'text-slate-500 hover:bg-slate-700/50 hover:text-slate-300'
+					}`}
+					title={isInToday ? 'Remove from Today' : 'Add to Today'}
+					aria-label={isInToday ? 'Remove from Today' : 'Add to Today'}
+					aria-pressed={isInToday}
+				>
+					<Sun
+						class={`h-4 w-4 ${isInToday ? '' : 'opacity-60'}`}
+						strokeWidth={2}
+						fill={isInToday ? 'currentColor' : 'none'}
+					/>
+				</button>
 				<button
 					type="button"
 					onclick={togglePinned}

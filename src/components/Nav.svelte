@@ -7,7 +7,7 @@
 	import { browser } from '$app/environment';
 	import { NEW_LIST_OPTION_VALUE, parseListSelection } from '$lib/todoUtils.js';
 	import { parseStandaloneUrl, sanitizeUrlInput } from '$lib/urlUtils.js';
-	import { resumePathTodo, workspaceNavActiveSection } from '$lib/workspaceNavResume.js';
+	import { entryPathTodo, workspaceNavActiveSection } from '$lib/workspaceNavResume.js';
 	import { store } from '$stores/store.svelte.js';
 	import { playback } from '$stores/playback.svelte.js';
 	import { navComposerHandlers } from '$stores/navComposerHandlers.svelte.js';
@@ -225,7 +225,7 @@ const clearAll = () => {
 
 	const todoResumeHref = $derived.by(() => {
 		void page.url.pathname;
-		return resumePathTodo();
+		return entryPathTodo(store.getTodayOpenCount() > 0);
 	});
 
 	const activeWorkspace = $derived(workspaceNavActiveSection(page.url.pathname));
@@ -253,7 +253,7 @@ const clearAll = () => {
 	/** Mobile bottom nav: resume last To-Do URL; second tap on /todo opens goals sidebar */
 	function handleMobileTodoNav(e) {
 		const path = normalizePathname(page.url.pathname);
-		const target = normalizePathname(resumePathTodo());
+		const target = normalizePathname(entryPathTodo(store.getTodayOpenCount() > 0));
 		if (path === target) {
 			e.preventDefault();
 			if (path === '/todo') {
@@ -368,7 +368,7 @@ const clearAll = () => {
 			</button>
 			<button
 				onclick={() => {
-					goto(resumePathTodo());
+					goto(entryPathTodo(store.getTodayOpenCount() > 0));
 					store.mobileNavMenuOpen = false;
 				}}
 				class={mobileMenuItemClass('tasks')}

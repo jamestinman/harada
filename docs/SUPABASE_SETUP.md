@@ -61,51 +61,60 @@ applied, the app logs one console warning and falls back to state-only sync.
 
 ### Google and Apple sign-in
 
-Both use the S0c13ty accounts we use for our other apps: the **S0c13ty** Google Cloud
-project (`s0c13ty`) and the **S0c13ty Ltd** Apple developer team (`X9Y64YWU3X`).
+Google uses its own **Haradato** Google Cloud project, so Google's screens carry Haradato's
+name. Apple uses the **S0c13ty Ltd** developer team (`X9Y64YWU3X`), as our other apps do.
 
-How it works in the app (`src/lib/socialAuth.js`):
+How it works (`src/lib/socialAuth.js`): every platform shows Google's or Apple's own sign-in
+UI, which returns an ID token. The app passes that token to `supabase.auth.signInWithIdToken`,
+and Supabase checks it and opens the session. Supabase never runs a redirect, so:
 
-- **Web**: Supabase runs the OAuth redirect (`signInWithOAuth`).
-- **iOS and Android**: the native Google or Apple sheet (`@capgo/capacitor-social-login`)
-  returns an ID token, which goes to `supabase.auth.signInWithIdToken` with a nonce.
-- Electron shows no social buttons, and Android shows Google only.
+- Supabase's project URL never appears on Google's or Apple's screens.
+- No client secret is needed for either provider, so there is no Apple secret to renew.
+- A Google or Apple sign-in with the same email as an existing account joins that account.
 
-#### Google (S0c13ty Google Cloud project)
+| Platform | Google | Apple |
+| --- | --- | --- |
+| Website | Google's own button (Google Identity Services) | Apple's popup (Sign in with Apple JS); https only, so not on localhost |
+| iOS | Native Google sheet | Native Apple sheet |
+| Android | Native Google sheet | Not offered |
+| Electron | Not offered | Not offered |
 
-1. In **APIs & Services → Credentials** for the S0c13ty project
-   (https://console.cloud.google.com/apis/credentials?project=s0c13ty), create OAuth client IDs.
-   Use this project, not Pullnote's, so the consent screen can carry Haradato's name:
-   - **Web application**. Authorised JavaScript origin: `https://www.haradato.com`.
-     Authorised redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`.
+#### Google (Haradato Google Cloud project)
+
+1. In **Google Auth Platform → Branding**, fill in the app name, logo, homepage, privacy policy
+   and terms links, with `haradato.com` as an authorised domain. Submit for verification so the
+   sign-in screens show "Haradato".
+2. In **Google Auth Platform → Clients**, create:
+   - **Web application.** Authorised JavaScript origins: `https://www.haradato.com`,
+     `https://haradato.com`, `http://localhost` and `http://localhost:5026` (Google needs both
+     localhost entries). No redirect URIs are needed.
    - **iOS**, bundle ID `com.haradato.app`.
-   - **Android**, package `com.haradato.app`, with the SHA-1 of the debug and release keystores
-     (`cd android && ./gradlew signingReport`).
-2. Check the OAuth consent screen shows Haradato's name, logo and domain.
-3. In `.env`, set `PUBLIC_GOOGLE_WEB_CLIENT_ID` and `PUBLIC_GOOGLE_IOS_CLIENT_ID`.
-4. In Xcode, **App target → Build Settings → User-Defined**, set `GOOGLE_IOS_REVERSED_CLIENT_ID`
-   to the reversed iOS client ID (`com.googleusercontent.apps.<…>`).
-5. In Supabase, **Authentication → Providers → Google**: enable it, paste the web client ID
-   and secret, and add the iOS and Android client IDs to **Authorized Client IDs**
-   (comma-separated after the web one). Leave **Skip nonce check** off.
+   - **Android**, package `com.haradato.app`: one client per SHA-1, for the debug keystore, the
+     upload keystore (`haradato.keystore`) and the Play App Signing key (Play Console → App
+     integrity). The app never uses these client IDs; they only register its signature.
+3. In `.env` (and the Vercel environment), set `PUBLIC_GOOGLE_WEB_CLIENT_ID` and
+   `PUBLIC_GOOGLE_IOS_CLIENT_ID`. The reversed iOS client ID is set in the Xcode project as
+   `GOOGLE_IOS_REVERSED_CLIENT_ID`.
+4. In Supabase, **Authentication → Providers → Google**: enable it and set **Client IDs** to the
+   web client ID followed by the iOS client ID, comma-separated. Leave **Skip nonce check** off.
+   The client secret is not used.
 
 #### Apple (S0c13ty Ltd team)
 
-1. In **Certificates, Identifiers & Profiles → Identifiers**, turn on **Sign in with Apple**
-   for `com.haradato.app`. The entitlement is already in `ios/App/App/App.entitlements`.
-2. For web sign-in, create a **Services ID** (for example `com.haradato.web`), turn on Sign in
-   with Apple, and set domain `<project-ref>.supabase.co` and return URL
-   `https://<project-ref>.supabase.co/auth/v1/callback`.
-3. Use the existing S0c13ty key **AppleServerKey** (`K55YK778CC`, Sign in with Apple enabled)
-   to generate the client secret JWT. Supabase's Apple provider page links to a generator.
-   The secret expires after six months at most, so diary a renewal.
-4. In Supabase, **Authentication → Providers → Apple**: enable it, set **Client IDs** to
-   `com.haradato.app,com.haradato.web` and paste the secret JWT.
+1. In **Certificates, Identifiers & Profiles → Identifiers**, turn on **Sign in with Apple** for
+   `com.haradato.app`. The entitlement is already in `ios/App/App/App.entitlements`.
+2. For the website, use the Services ID `com.haradato.web` with Sign in with Apple turned on.
+   Domains: `haradato.com` and `www.haradato.com`. Return URLs: `https://www.haradato.com/` and
+   `https://haradato.com/`.
+3. In `.env` (and the Vercel environment), set `PUBLIC_APPLE_SERVICES_ID=com.haradato.web`.
+4. In Supabase, **Authentication → Providers → Apple**: enable it and set **Client IDs** to
+   `com.haradato.app,com.haradato.web`. The secret key is not used.
 
 #### Supabase URL configuration
 
-Under **Authentication → URL Configuration**, make sure `https://www.haradato.com/` and
-`http://localhost:5026/` are in **Redirect URLs**.
+Under **Authentication → URL Configuration**, keep `https://www.haradato.com/` and
+`http://localhost:5026/` in **Redirect URLs**. Email confirmation and password-reset links use
+these; Google and Apple sign-in no longer do.
 
 ## 6. Enable Realtime (Optional but Recommended)
 

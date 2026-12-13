@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   ordering DOUBLE PRECISION NOT NULL DEFAULT (extract(epoch from now()) * 1000),
   pinned BOOLEAN NOT NULL DEFAULT false,
   active_at TIMESTAMPTZ NULL, -- last real edit; goal changes leave it alone (All Tasks ordering)
+  today_date DATE NULL, -- local day the task is planned for (Today view)
+  today_ordering DOUBLE PRECISION NULL, -- place within Today, separate from ordering
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   deleted_at TIMESTAMPTZ NULL
@@ -92,6 +94,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 -- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT false;
 -- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS url TEXT;
 -- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS active_at TIMESTAMPTZ NULL;
+-- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS today_date DATE NULL;
+-- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS today_ordering DOUBLE PRECISION NULL;
 
 CREATE INDEX IF NOT EXISTS idx_tasks_user_updated ON tasks(user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_user_list_parent_order ON tasks(user_id, list_id, parent_id, ordering);
@@ -171,6 +175,8 @@ BEGIN
       ordering,
       pinned,
       active_at,
+      today_date,
+      today_ordering,
       created_at,
       updated_at,
       deleted_at
@@ -190,6 +196,8 @@ BEGIN
       COALESCE((row_data->>'ordering')::double precision, extract(epoch from now()) * 1000),
       COALESCE((row_data->>'pinned')::boolean, false),
       NULLIF(row_data->>'active_at', '')::timestamptz,
+      NULLIF(row_data->>'today_date', '')::date,
+      (row_data->>'today_ordering')::double precision,
       COALESCE((row_data->>'created_at')::timestamptz, NOW()),
       COALESCE((row_data->>'updated_at')::timestamptz, NOW()),
       NULLIF(row_data->>'deleted_at', '')::timestamptz
@@ -208,6 +216,10 @@ BEGIN
       ordering = EXCLUDED.ordering,
       pinned = EXCLUDED.pinned,
       active_at = EXCLUDED.active_at,
+      -- Builds older than 1.0.33 do not send the Today fields. Keep the stored values
+      -- when a row leaves them out, so an edit on an old build cannot clear Today.
+      today_date = CASE WHEN row_data ? 'today_date' THEN EXCLUDED.today_date ELSE tasks.today_date END,
+      today_ordering = CASE WHEN row_data ? 'today_ordering' THEN EXCLUDED.today_ordering ELSE tasks.today_ordering END,
       updated_at = EXCLUDED.updated_at,
       deleted_at = EXCLUDED.deleted_at
     WHERE

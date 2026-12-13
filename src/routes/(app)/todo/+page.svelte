@@ -26,6 +26,7 @@
 	} from '$lib/todoUtils.js';
 	import { enqueueTodoUrlEnrichment } from '$lib/urlUtils.js';
 	import TodoList from '$components/TodoList.svelte';
+	import TodayView from '$components/TodayView.svelte';
 	import TodoSidebarNav from '$components/TodoSidebarNav.svelte';
 	import WorkspaceToolbar from '$components/WorkspaceToolbar.svelte';
 	import { navComposerHandlers } from '$stores/navComposerHandlers.svelte.js';
@@ -35,7 +36,16 @@
 		isWorkspaceNarrowLayout
 	} from '$lib/workspaceNavResume.js';
 
-	let activeMainFeed = $state('todos');
+	/** `feed="today"` when rendered by /todo/today. */
+	let { feed = null } = $props();
+	const isTodayRoute = feed === 'today';
+	let activeMainFeed = $state(isTodayRoute ? 'today' : 'todos');
+	/** @type {{ handleSearchKeydown: (event: KeyboardEvent) => void } | null} */
+	let todayView = $state(null);
+	const searchPlaceholder = isTodayRoute ? 'Find a task to add' : 'Search';
+	function handleWorkspaceSearchKeydown(event) {
+		if (activeMainFeed === 'today') todayView?.handleSearchKeydown(event);
+	}
 	let initialTodoListReady = $state(false);
 	let isNarrowLayout = $state(false);
 	const ordering = $derived(store.todoListOrdering);
@@ -484,7 +494,7 @@
 		prevTodoWorkspaceQuery = q;
 		if (!started) return;
 		store.latchTodoMobileSearchScope(mobileMenuOpen, true);
-		activeMainFeed = 'todos';
+		if (activeMainFeed !== 'today') activeMainFeed = 'todos';
 		mobileMenuOpen = false;
 	});
 
@@ -830,7 +840,7 @@
 </script>
 
 <svelte:head>
-	<title>All Tasks - Haradato</title>
+	<title>{isTodayRoute ? 'Today' : 'All Tasks'} - Haradato</title>
 </svelte:head>
 
 <div class="p-4 pb-24 md:p-8 md:pb-8">
@@ -838,10 +848,12 @@
 		<div class="mb-3 md:hidden">
 			<WorkspaceToolbar
 				mode="mobile"
-				inputMode={mobileTodoSearchActive ? 'search' : 'quickAdd'}
+				inputMode={mobileTodoSearchActive || isTodayRoute ? 'search' : 'quickAdd'}
 				bind:searchText={store.todoWorkspaceQuery}
 				bind:quickAddText
 				onQuickAdd={submitQuickAddTask}
+				{searchPlaceholder}
+				onSearchKeydown={handleWorkspaceSearchKeydown}
 				showSidebarToggle={!mobileMenuOpen && !mobileTodoSearchActive}
 				onSidebarToggle={() => (mobileMenuOpen = true)}
 				showHamburger={false}
@@ -871,6 +883,8 @@
 						inputMode="search"
 						bind:searchText={store.todoWorkspaceQuery}
 						composeTabDefault="task"
+						{searchPlaceholder}
+						onSearchKeydown={handleWorkspaceSearchKeydown}
 					/>
 				</div>
 				<TodoSidebarNav
@@ -878,12 +892,14 @@
 					allTasksCount={allTodos.length}
 					pinnedCount={pinnedTaskCount}
 					showAllTasksActive={activeMainFeed === 'todos'}
-					onAllTasksClick={() => (activeMainFeed = 'todos')}
+					onAllTasksClick={isTodayRoute ? null : () => (activeMainFeed = 'todos')}
 				/>
 			</aside>
 
 			<div class="min-w-0">
-				{#if !desktopGlobalSearchActive}
+				{#if activeMainFeed === 'today'}
+					<TodayView bind:this={todayView} searchQuery={store.todoWorkspaceQuery} />
+				{:else if !desktopGlobalSearchActive}
 					<div class="mb-6">
 						<WorkspaceToolbar
 							mode="desktop"
@@ -894,7 +910,8 @@
 						/>
 					</div>
 				{/if}
-				{#if activeMainFeed === 'todos'}
+				{#if activeMainFeed === 'today'}
+				{:else if activeMainFeed === 'todos'}
 					{#if !desktopGlobalSearchActive}
 						<p class="page-subtitle mb-6">
 							{allTodos.length} todo{allTodos.length !== 1 ? 's' : ''} across {goalsWithTasksCount} goal{goalsWithTasksCount !== 1 ? 's' : ''}
@@ -975,7 +992,9 @@
 		</div>
 
 		{:else if mobileTodoSearchActive}
-			{#if activeMainFeed === 'todos'}
+			{#if activeMainFeed === 'today'}
+				<TodayView bind:this={todayView} searchQuery={store.todoWorkspaceQuery} />
+			{:else if activeMainFeed === 'todos'}
 				{#if todoListReady}
 					<TodoList
 						groups={recentTasksGroups}
@@ -1081,17 +1100,21 @@
 						allTasksCount={allTodos.length}
 						pinnedCount={pinnedTaskCount}
 						showAllTasksActive={activeMainFeed === 'todos'}
-						onAllTasksClick={() => {
-							activeMainFeed = 'todos';
-							mobileMenuOpen = false;
-						}}
+						onAllTasksClick={isTodayRoute
+							? null
+							: () => {
+									activeMainFeed = 'todos';
+									mobileMenuOpen = false;
+								}}
 						onGoalClick={() => (mobileMenuOpen = false)}
 					/>
 				</div>
 				</div>
 
 				<div class="w-1/2 pl-2">
-					{#if activeMainFeed === 'todos'}
+					{#if activeMainFeed === 'today'}
+						<TodayView bind:this={todayView} searchQuery={store.todoWorkspaceQuery} />
+					{:else if activeMainFeed === 'todos'}
 						<p class="page-subtitle mb-4">
 							{allTodos.length} todo{allTodos.length !== 1 ? 's' : ''} across {goalsWithTasksCount} goal{goalsWithTasksCount !== 1 ? 's' : ''}
 						</p>

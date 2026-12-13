@@ -2,6 +2,7 @@
 import { marked } from 'marked';
 import markedKatex from 'marked-katex-extension';
 import createDOMPurify from 'dompurify';
+import { normalizeTodayDate, normalizeTodayOrdering } from './today.js';
 
 /**
  * marked does not sanitize, and note content can be written by third parties
@@ -59,6 +60,8 @@ export function defaultTodo() {
 		status: 'todo',
 		parentId: null,
 		pinned: false,
+		todayDate: null,
+		todayOrdering: null,
 		createdAt: now,
 		updatedAt: now,
 		ordering: now
@@ -233,7 +236,9 @@ export function normalizeTodoListMeta(todo) {
 			listId: safeId,
 			listName: safeName,
 			ordering: normalizedOrdering,
-			pinned: todo?.pinned === true
+			pinned: todo?.pinned === true,
+			todayDate: normalizeTodayDate(todo?.todayDate),
+			todayOrdering: normalizeTodayOrdering(todo?.todayOrdering)
 		};
 	}
 
@@ -241,7 +246,9 @@ export function normalizeTodoListMeta(todo) {
 		...todo,
 		...buildGoalListMeta(todo?.goalIndex),
 		ordering: normalizedOrdering,
-		pinned: todo?.pinned === true
+		pinned: todo?.pinned === true,
+		todayDate: normalizeTodayDate(todo?.todayDate),
+		todayOrdering: normalizeTodayOrdering(todo?.todayOrdering)
 	};
 }
 

@@ -1,6 +1,5 @@
 import { browser } from '$app/environment';
 import { env } from '$env/dynamic/public';
-import { Capacitor } from '@capacitor/core';
 
 function trimOrigin(url) {
 	if (!url || typeof url !== 'string') return '';
@@ -8,10 +7,10 @@ function trimOrigin(url) {
 }
 
 /**
- * Base URL (https://…) for Supabase auth redirects. Must match entries under
+ * Base URL (https://…) for Supabase email links (confirmation and password recovery). Must match entries under
  * Authentication → URL Configuration → Redirect URLs in Supabase.
  * Do not use `window.location.origin` on Capacitor - it is `capacitor://localhost`
- * and breaks confirmation links, password recovery, and OAuth.
+ * and breaks confirmation links and password recovery.
  */
 export function getAuthRedirectOrigin() {
 	const fromEnv = trimOrigin(env.PUBLIC_APP_ORIGIN);
@@ -26,22 +25,6 @@ export function getAuthRedirectOrigin() {
 	if (/^http:\/\/127\.0\.0\.1(?::\d+)?$/i.test(o)) return o;
 
 	return '';
-}
-
-/** Same-origin URL for OAuth `redirectTo` (Supabase redirects back here after provider login). */
-export function getOAuthRedirectUrl() {
-	const origin = getAuthRedirectOrigin();
-	if (origin) return `${origin}/`;
-
-	if (browser && typeof window !== 'undefined') {
-		try {
-			if (!Capacitor.isNativePlatform()) return `${window.location.origin}/`;
-		} catch {
-			return `${window.location.origin}/`;
-		}
-	}
-
-	return undefined;
 }
 
 /** Used with signUp → options.emailRedirectTo (confirmation email link target). */
