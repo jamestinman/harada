@@ -3671,6 +3671,33 @@ class Store {
 		else this.addTaskToToday(taskId);
 	}
 
+	/**
+	 * A task was dropped on a sidebar entry. A goal moves the task there, as choosing
+	 * the goal from the task's goal picker does. Completed ticks the task off (it can be
+	 * restored from Completed & deleted).
+	 */
+	dropTaskOnNav(taskId, target) {
+		if (!taskId || !target) return;
+		const todo = (this.harada_chart.todos || []).find((t) => t.id === taskId);
+		if (!todo || todo.isDraft) return;
+		switch (target.kind) {
+			case 'today':
+				this.addTaskToToday(taskId);
+				break;
+			case 'pinned':
+				if (todo.pinned !== true) this.pinTask(taskId);
+				break;
+			case 'goal':
+				if (typeof target.goalIndex === 'number' && !isPseudoGoalIndex(target.goalIndex)) {
+					this.setTaskPrimaryGoal(taskId, target.goalIndex);
+				}
+				break;
+			case 'completed':
+				if ((todo.status ?? 'todo') !== 'done') this.cycleTodoStatus(taskId);
+				break;
+		}
+	}
+
 	/** Move a task to `targetIndex` within Today. */
 	moveTaskInToday(taskId, targetIndex) {
 		const updates = reorderTodayList(this.getTodayList(), taskId, targetIndex);

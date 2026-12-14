@@ -5,6 +5,7 @@
 	import TodoItem from '$components/TodoItem.svelte';
 	import { getGoalViewSiblings, getEffectiveTodoParentId, filterFeedPinnedRowsBySearch, isNoGoalPseudoIndex, NO_GOAL_PSEUDO_INDEX } from '$lib/todoUtils.js';
 	import { store } from '$stores/store.svelte.js';
+	import { trackNavDropTarget, clearNavDropTarget, navDrop } from '$lib/navDrop.svelte.js';
 
 	let {
 		groups = [],
@@ -726,6 +727,11 @@
 			event.preventDefault();
 			currentDragY = event.clientY;
 			dragGhost = { ...dragGhost, x: event.clientX, y: event.clientY };
+			// Over a sidebar entry: the sidebar shows the highlight, and the list shows none.
+			if (trackNavDropTarget(event.clientX, event.clientY)) {
+				taskDrag = { ...taskDrag, targetTodoId: taskDrag.draggedTodoId, targetGroupId: null, dropMode: 'after' };
+				return;
+			}
 			const target = resolveTaskDropTarget(event.clientX, event.clientY);
 			if (!target) return;
 			if (target.targetTodoId === taskDrag.draggedTodoId) {
@@ -858,7 +864,21 @@
 		};
 	}
 
+	// Releasing over a sidebar link would otherwise also follow the link.
+	function suppressNextNavClick() {
+		const handler = (e) => {
+			document.removeEventListener('click', handler, true);
+			if (e.target?.closest?.('[data-nav-drop]')) {
+				e.preventDefault();
+				e.stopPropagation();
+			}
+		};
+		document.addEventListener('click', handler, true);
+		setTimeout(() => document.removeEventListener('click', handler, true), 0);
+	}
+
 	function stopTaskDrag() {
+		clearNavDropTarget();
 		document.removeEventListener('touchmove', preventTouchScroll);
 		stopAutoScroll();
 		dragGhost = { ...dragGhost, show: false };
@@ -900,9 +920,15 @@
 
 		if (taskDrag.active && taskDrag.pointerId === event.pointerId) {
 			event.preventDefault();
-			const payload = buildTaskMovePayload();
-			if (payload && onMoveTodo) {
-				onMoveTodo(taskDrag.draggedTodoId, payload);
+			const navTarget = navDrop.target;
+			if (navTarget) {
+				store.dropTaskOnNav(taskDrag.draggedTodoId, navTarget);
+				suppressNextNavClick();
+			} else {
+				const payload = buildTaskMovePayload();
+				if (payload && onMoveTodo) {
+					onMoveTodo(taskDrag.draggedTodoId, payload);
+				}
 			}
 			stopTaskDrag();
 			clearGlobalPointerListeners();

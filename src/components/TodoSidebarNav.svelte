@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { Archive, Sun } from 'lucide-svelte';
 	import { store } from '$stores/store.svelte.js';
+	import { isNavDropTarget } from '$lib/navDrop.svelte.js';
 
 	let {
 		goalMenuItems = [],
@@ -19,6 +20,9 @@
 	const isTodayActive = $derived(page.url.pathname.replace(/\/+$/, '') === '/todo/today');
 	const todayCount = $derived(store.getTodayOpenCount());
 
+	// Ring shown on the entry a dragged task will land on.
+	const DROP_RING = 'nav-drop-hover';
+
 	function isMainGoalIndex(goalIndex) {
 		if (typeof goalIndex !== 'number' || goalIndex < 0 || goalIndex > 80) return false;
 		const row = Math.floor(goalIndex / 9);
@@ -31,7 +35,8 @@
 	<a
 		href="/todo/today"
 		onclick={() => onGoalClick?.()}
-		class={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm font-semibold transition ${
+		data-nav-drop="today"
+		class={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm font-semibold transition ${isNavDropTarget('today') ? DROP_RING : ''} ${
 			isTodayActive
 				? 'bg-violet-500/20 text-violet-800 dark:bg-violet-500/25 dark:text-violet-200'
 				: 'text-slate-700 hover:bg-slate-500/10 dark:text-slate-200 dark:hover:bg-white/5'
@@ -72,7 +77,8 @@
 	<a
 		href={pinnedHref}
 		onclick={() => onGoalClick?.()}
-		class={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm font-semibold transition ${
+		data-nav-drop="pinned"
+		class={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm font-semibold transition ${isNavDropTarget('pinned') ? DROP_RING : ''} ${
 			isPinnedActive
 				? 'bg-violet-500/20 text-violet-800 dark:bg-violet-500/25 dark:text-violet-200'
 				: 'text-slate-700 hover:bg-slate-500/10 dark:text-slate-200 dark:hover:bg-white/5'
@@ -87,7 +93,9 @@
 		<a
 			href={item.href}
 			onclick={() => onGoalClick?.()}
-			class={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm transition ${
+			data-nav-drop={item.goalIndex >= 0 ? 'goal' : undefined}
+			data-nav-drop-goal={item.goalIndex >= 0 ? item.goalIndex : undefined}
+			class={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm transition ${isNavDropTarget('goal', item.goalIndex) ? DROP_RING : ''} ${
 				item.goalIndex === activeGoalIndex
 					? 'bg-violet-500/20 text-violet-800 dark:bg-violet-500/25 dark:text-violet-200'
 					: `text-slate-700 hover:bg-slate-500/10 dark:text-slate-200 dark:hover:bg-white/5 ${
@@ -105,7 +113,8 @@
 	<a
 		href="/trash/completed"
 		onclick={() => onGoalClick?.()}
-		class={`mt-1 flex items-center gap-2 rounded-lg border-t border-slate-200/60 px-2.5 pb-1.5 pt-2.5 text-sm transition dark:border-slate-700/50 ${
+		data-nav-drop="completed"
+		class={`mt-1 flex items-center gap-2 rounded-lg border-t border-slate-200/60 px-2.5 pb-1.5 pt-2.5 text-sm transition dark:border-slate-700/50 ${isNavDropTarget('completed') ? DROP_RING : ''} ${
 			isArchiveActive
 				? 'text-violet-800 dark:text-violet-200'
 				: 'text-slate-500 hover:bg-slate-500/10 dark:text-slate-400 dark:hover:bg-white/5'
@@ -116,3 +125,15 @@
 		<span>Completed &amp; deleted</span>
 	</a>
 </div>
+
+<style>
+	/* The entry a dragged task will land on. */
+	.nav-drop-hover {
+		background-color: rgb(139 92 246 / 0.22) !important;
+		box-shadow: inset 0 0 0 2px rgb(139 92 246 / 0.75);
+		color: rgb(76 29 149);
+	}
+	:global(.dark) .nav-drop-hover {
+		color: rgb(221 214 254);
+	}
+</style>

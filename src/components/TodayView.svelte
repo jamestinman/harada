@@ -5,6 +5,7 @@
 	import { store } from '$stores/store.svelte.js';
 	import { getGoalLabelFromIndex, indexToNomenclature } from '$lib/todoUtils.js';
 	import { searchTasksForToday } from '$lib/today.js';
+	import { navDrop, trackNavDropTarget, clearNavDropTarget } from '$lib/navDrop.svelte.js';
 
 	/** Text in the workspace search box. On Today it searches every task, not just Today's. */
 	let { searchQuery = '' } = $props();
@@ -178,8 +179,11 @@
 		drag = {
 			id: todo.id,
 			fromIndex: index,
+			startX: event.clientX,
 			startY: event.clientY,
+			dx: 0,
 			dy: 0,
+			overNav: false,
 			rects,
 			targetIndex: index
 		};
@@ -189,19 +193,32 @@
 	function moveDrag(event) {
 		if (!drag) return;
 		const dy = event.clientY - drag.startY;
+		const dx = event.clientX - drag.startX;
+		// Over a sidebar entry the row follows the pointer sideways and the sidebar shows where it will land.
+		if (trackNavDropTarget(event.clientX, event.clientY)) {
+			drag = { ...drag, dx, dy, overNav: true, targetIndex: drag.fromIndex };
+			return;
+		}
 		// Count the other rows whose midpoint is above the pointer.
 		let targetIndex = 0;
 		drag.rects.forEach((rect, i) => {
 			if (i === drag.fromIndex) return;
 			if (event.clientY > rect.top + rect.height / 2) targetIndex++;
 		});
-		drag = { ...drag, dy, targetIndex };
+		drag = { ...drag, dx, dy, overNav: false, targetIndex };
 	}
 
 	function endDrag() {
 		if (!drag) return;
 		const { id, fromIndex, targetIndex } = drag;
 		drag = null;
+		const navTarget = navDrop.target;
+		clearNavDropTarget();
+		if (navTarget) {
+			// Dropping back on Today itself changes nothing.
+			if (navTarget.kind !== 'today') store.dropTaskOnNav(id, navTarget);
+			return;
+		}
 		if (targetIndex !== fromIndex) store.moveTaskInToday(id, targetIndex);
 	}
 
@@ -349,7 +366,9 @@
 					class="today-row"
 					class:is-done={todo.status === 'done'}
 					class:is-dragging={drag?.id === todo.id}
-					style={drag?.id === todo.id ? `transform: translateY(${drag.dy}px)` : ''}
+					style={drag?.id === todo.id
+						? `transform: translate(${drag.overNav ? drag.dx : 0}px, ${drag.dy}px)`
+						: ''}
 				>
 					<button
 						type="button"
