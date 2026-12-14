@@ -3,7 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { GripVertical, X, ChevronRight, Plus, Pin, Sun } from 'lucide-svelte';
 	import { store } from '$stores/store.svelte.js';
-	import { getGoalLabelFromIndex, indexToNomenclature } from '$lib/todoUtils.js';
+	import { getGoalLabelFromIndex, indexToNomenclature, canonicalGoalIndex, isPseudoGoalIndex } from '$lib/todoUtils.js';
+	import GoalPicker from './GoalPicker.svelte';
 	import { searchTasksForToday } from '$lib/today.js';
 	import { navDrop, trackNavDropTarget, clearNavDropTarget } from '$lib/navDrop.svelte.js';
 
@@ -68,6 +69,38 @@
 		if (todo.listType === 'custom' && todo.listName) return todo.listName;
 		if (typeof todo.goalIndex === 'number') return getGoalLabelFromIndex(todo.goalIndex, grid);
 		return '';
+	}
+
+	// --- Goal ---
+
+	/** Goals that have been named on the chart, for the goal picker. */
+	const goalOptions = $derived.by(() => {
+		const seen = new Set();
+		const options = [];
+		for (let i = 0; i < 81; i++) {
+			const index = canonicalGoalIndex(i);
+			if (seen.has(index)) continue;
+			seen.add(index);
+			const label = (grid[index]?.text ?? '').trim();
+			if (label) options.push({ index, label });
+		}
+		return options.sort((a, b) =>
+			a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true })
+		);
+	});
+
+	/** The goal or list shown on a top-level row; null when it has neither. */
+	function rowGoal(todo) {
+		if (todo.listType === 'custom') return { index: null, label: todo.listName || 'List' };
+		if (typeof todo.goalIndex !== 'number' || isPseudoGoalIndex(todo.goalIndex)) return null;
+		const index = canonicalGoalIndex(todo.goalIndex);
+		return { index, label: getGoalLabelFromIndex(index, grid) };
+	}
+
+	let goalPicker = $state(/** @type {{ id: string, rect: DOMRect } | null} */ (null));
+
+	function openGoalPicker(event, todo) {
+		goalPicker = { id: todo.id, rect: event.currentTarget.getBoundingClientRect() };
 	}
 
 	function taskHref(todo) {
@@ -412,18 +445,36 @@
 							aria-label="Pinned: stays in Today until done"
 						/>
 					{/if}
-					{#if contextLabel(todo)}
-						<a
-							href={taskHref(todo)}
-							class="today-context max-w-[35%] truncate hover:text-violet-600 hover:underline dark:hover:text-violet-300"
-							title="Open in its list"
-							onclick={(e) => {
-								e.preventDefault();
-								goto(taskHref(todo));
-							}}
+					{#if todo.parentId}
+						{#if contextLabel(todo)}
+							<a
+								href={taskHref(todo)}
+								class="today-context max-w-[35%] truncate hover:text-violet-600 hover:underline dark:hover:text-violet-300"
+								title="Subtasks follow their parent's goal. Open in its list"
+								onclick={(e) => {
+									e.preventDefault();
+									goto(taskHref(todo));
+								}}
+							>
+								{contextLabel(todo)}
+							</a>
+						{/if}
+					{:else}
+						{@const goal = rowGoal(todo)}
+						<button
+							type="button"
+							class="today-goal"
+							onclick={(e) => openGoalPicker(e, todo)}
+							title={goal ? `Goal: ${goal.label} (change)` : 'Choose a goal'}
+							aria-label={goal ? `Change goal from ${goal.label}` : 'Choose a goal'}
+							aria-haspopup="dialog"
 						>
-							{contextLabel(todo)}
-						</a>
+							{#if goal}
+								<span class="block max-w-[12rem] truncate">{goal.label}</span>
+							{:else}
+								<span class="today-goal-empty" aria-hidden="true"></span>
+							{/if}
+						</button>
 					{/if}
 					<button
 						type="button"
@@ -454,6 +505,19 @@
 				/>
 			</li>
 		</ul>
+		{#if goalPicker}
+			{@const pickerTodo = todosById.get(goalPicker.id)}
+			{#if pickerTodo}
+				<GoalPicker
+					goals={goalOptions}
+					currentGoalIndex={rowGoal(pickerTodo)?.index ?? null}
+					allowClear={Boolean(rowGoal(pickerTodo))}
+					anchorRect={goalPicker.rect}
+					onSelect={(goalIndex) => store.setTaskPrimaryGoal(pickerTodo.id, goalIndex)}
+					onClose={() => (goalPicker = null)}
+				/>
+			{/if}
+		{/if}
 
 		{#if todayList.length === 0}
 			<p class="mt-4 text-sm text-slate-500 dark:text-slate-400">
@@ -540,6 +604,28 @@
 		display: inline-block;
 		width: 1.25rem;
 		flex-shrink: 0;
+	}
+
+	.today-goal {
+		flex-shrink: 0;
+		border-radius: 0.25rem;
+		padding: 0.125rem 0.25rem;
+		font-size: 0.75rem;
+		font-weight: 500;
+		color: rgb(148 163 184);
+		transition: background-color 120ms, color 120ms;
+	}
+	.today-goal:hover {
+		background-color: rgb(100 116 139 / 0.1);
+		color: rgb(124 58 237);
+	}
+	.today-goal-empty {
+		display: block;
+		margin: 0.25rem 0;
+		height: 0.625rem;
+		width: 2rem;
+		border-radius: 9999px;
+		border: 1px dashed rgb(148 163 184 / 0.7);
 	}
 
 	.today-context {

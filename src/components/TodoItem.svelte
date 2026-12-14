@@ -93,6 +93,7 @@
 			.trim();
 	});
 	const isPinned = $derived(todo.pinned === true);
+	const isOpenInPane = $derived(todoEditorStore.expandedTaskId === todo.id && !isFeedPinnedDuplicate);
 	const isInToday = $derived.by(() => {
 		void todo.todayDate;
 		void todo.pinned;
@@ -152,6 +153,10 @@
 	}
 
 	async function startEditingTitle({ syncHighlight = true } = {}) {
+		// While the details pane is open, it follows the task being worked on.
+		if (todoEditorStore.expandedTaskId && todoEditorStore.expandedTaskId !== todo.id && !isMobileEditor()) {
+			todoEditorStore.open(todo.id);
+		}
 		editTitle = todo.title || '';
 		isEditingTitle = true;
 		if (syncHighlight && onTitleFocus) onTitleFocus(todo.id);
@@ -280,17 +285,20 @@
 		linkGoalValue = '';
 		if (onTitleFocus) onTitleFocus(todo.id);
 
-		if (isMobileEditor()) {
-			showMobileEditor = true;
-			isEditing = false;
-		} else {
-			isEditing = true;
-			showMobileEditor = false;
-		}
+		// On desktop the details pane (TaskDetailPane) shows the task; only phones open
+		// the editor here, as a bottom sheet.
+		if (!isMobileEditor()) return;
+		showMobileEditor = true;
+		isEditing = false;
 		if (focusNote) focusMarkdownEditor();
 	}
 
 	function startEditingNotes() {
+		// The notes button toggles the desktop pane for this task.
+		if (!isMobileEditor() && todoEditorStore.expandedTaskId === todo.id) {
+			todoEditorStore.clear();
+			return;
+		}
 		const title = todo.title || '';
 		const markdown = taskNoteContent;
 		todoEditorStore.open(todo.id, { title, markdown });
@@ -300,6 +308,7 @@
 	function restoreExpandedEditorIfNeeded() {
 		if (isFeedPinnedDuplicate) return;
 		if (todoEditorStore.expandedTaskId !== todo.id) return;
+		if (!isMobileEditor()) return;
 		if (isEditing || showMobileEditor) return;
 		const title = todoEditorStore.draftTitle || todo.title || '';
 		const markdown = todoEditorStore.draftMarkdown || taskNoteContent;
@@ -546,7 +555,7 @@
 		data-todo-item-id={isFeedPinnedDuplicate ? undefined : todo.id}
 		class={`group task ${
 			isHighlighted ? 'rounded-md' : ''
-		}`}
+		} ${isOpenInPane ? 'task-open-in-pane' : ''}`}
 		style="margin-left: {indentLevel * 1.5}rem;"
 	>
 		{#if indentLevel > 0 && Array.isArray(treeContinues) && treeContinues.length === indentLevel}
@@ -969,3 +978,11 @@
 		</div>
 	</div>
 {/if}
+
+<style>
+	/* The row whose details are showing in the side pane. */
+	.task-open-in-pane {
+		border-radius: 0.375rem;
+		background-color: rgb(139 92 246 / 0.1);
+	}
+</style>

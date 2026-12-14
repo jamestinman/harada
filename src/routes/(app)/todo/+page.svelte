@@ -28,6 +28,8 @@
 	import TodoList from '$components/TodoList.svelte';
 	import TodayView from '$components/TodayView.svelte';
 	import TodoSidebarNav from '$components/TodoSidebarNav.svelte';
+	import TaskQuickEntry from '$components/TaskQuickEntry.svelte';
+	import MissedSearchHint from '$components/MissedSearchHint.svelte';
 	import WorkspaceToolbar from '$components/WorkspaceToolbar.svelte';
 	import { navComposerHandlers } from '$stores/navComposerHandlers.svelte.js';
 	import {
@@ -40,11 +42,43 @@
 	let { feed = null } = $props();
 	const isTodayRoute = feed === 'today';
 	let activeMainFeed = $state(isTodayRoute ? 'today' : 'todos');
-	/** @type {{ handleSearchKeydown: (event: KeyboardEvent) => void } | null} */
+	// The Today view, which handles the search box's keys while Today is showing.
 	let todayView = $state(null);
 	const searchPlaceholder = isTodayRoute ? 'Find a task to add' : 'Search';
 	function handleWorkspaceSearchKeydown(event) {
-		if (activeMainFeed === 'today') todayView?.handleSearchKeydown(event);
+		if (activeMainFeed === 'today') {
+			todayView?.handleSearchKeydown(event);
+			return;
+		}
+		if (event.key !== 'Enter' || event.isComposing) return;
+		const query = store.todoWorkspaceQuery.trim();
+		if (!query || searchMatchCount > 0) return;
+		event.preventDefault();
+		createTaskFromMissedSearch();
+	}
+
+	/** A search that found nothing becomes a new task with that title. */
+	function createTaskFromMissedSearch() {
+		const title = store.todoWorkspaceQuery.trim();
+		if (!title) return;
+		store.todoWorkspaceQuery = '';
+		createTodoFromComposer({ title, shouldNavigate: false });
+	}
+
+	// Tasks typed into the add row at the top, held there until focus leaves it.
+	let quickEntryHeldIds = $state(new Set());
+
+	function createQuickTask(title, afterTodoId) {
+		const created = afterTodoId
+			? createNextTodo(afterTodoId, recentTasksGroups[0])
+			: addTodoForGoal(null, '');
+		if (!created) return null;
+		store.updateTodo(created.id, { title });
+		enqueueTodoUrlEnrichment(store, created.id, title);
+		// The add row keeps the cursor; the list must not take focus for this task.
+		focusTodoId = null;
+		activeTodoId = null;
+		return created;
 	}
 	let initialTodoListReady = $state(false);
 	let isNarrowLayout = $state(false);
@@ -386,7 +420,6 @@
 		return items;
 	});
 	const allTodos = $derived(tasksFeed.allTodos);
-	const goalsWithTasksCount = $derived(tasksFeed.goalGroups.length);
 
 	// One list for every task, most recently used first. The sidebar filters by goal.
 	const recentTasksGroups = $derived([
@@ -404,13 +437,26 @@
 		buildTaskNoteIndexMaps(notes, noteTaskLinks, taskGoalLinks, todos)
 	);
 
-	let quickAddText = $state('');
 
 	const desktopGlobalSearchActive = $derived(
 		!isNarrowLayout && store.todoWorkspaceQuery.trim().length > 0
 	);
 
 	const viewSearchQuery = $derived(store.todoWorkspaceQuery);
+
+	/** Open tasks matching the search, as the task list matches them (title or note). */
+	const searchMatchCount = $derived.by(() => {
+		const query = viewSearchQuery.trim().toLowerCase();
+		if (!query) return 0;
+		let count = 0;
+		for (const todo of todos) {
+			if (todo.isDraft || todo.status === 'done') continue;
+			const title = (todo.title ?? '').toLowerCase();
+			const md = (todo.markdown ?? '').toLowerCase();
+			if (title.includes(query) || md.includes(query)) count++;
+		}
+		return count;
+	});
 
 	const allNotes = $derived.by(() => {
 		const query = viewSearchQuery.trim().toLowerCase();
@@ -634,13 +680,6 @@
 		goto(`/todo?${q}`);
 	}
 
-	function submitQuickAddTask() {
-		const title = quickAddText.trim();
-		if (!title) return;
-		quickAddText = '';
-		createTodoFromComposer({ title, shouldNavigate: false });
-	}
-
 	function createTodoFromComposer({ title, markdown, goalIndex, listType, listName, shouldNavigate = true } = {}) {
 		// Handle case when called without parameters (from "+ New Task" button)
 		// Add to no-goal list when not on a specific goal page
@@ -844,14 +883,46 @@
 </svelte:head>
 
 <div class="p-4 pb-24 md:p-8 md:pb-8">
+	{#snippet quickEntryRows(heldTodos)}
+		<TodoList
+			groups={[{ id: 'quick-entry', groupType: 'recent', goalIndex: null, label: '', href: null, todos: heldTodos }]}
+			isMainTodoFeed={true}
+			{allGoals}
+			onUpdate={updateTodo}
+			onDelete={deleteTodo}
+			onToggleStatus={cycleTodoStatus}
+			onCreateNext={createNextTodo}
+			onDeletePrevious={deleteAndFocusPrevious}
+			onMakeSubtask={makeSubtask}
+			onOutdent={(todoId) => outdentTodo(todoId)}
+			onTitleFocus={setHighlightedTaskId}
+			getIndentLevel={(todoId, group) => getIndentLevel(todoId, group.todos)}
+			canIndent={canIndentTodo}
+			canOutdent={(todoId) => canOutdentTodo(todoId)}
+			onCreateTodo={createTodoFromComposer}
+			onMoveTodo={moveTodo}
+			useGoalViewOrdering={true}
+			{taskGoalLinks}
+			{taskGoalKeySet}
+			allowCrossListMove={true}
+			nestOnlyTaskDrag={true}
+			disableAutoFocus={true}
+			{targetTodoId}
+			{activeTodoId}
+			{getPrimaryNoteForTodo}
+			{getLinkedNotesForTodo}
+			{getLinkedGoalIndicesForTodo}
+			onUpsertPrimaryNote={upsertPrimaryNoteForTodo}
+			onClearHighlight={clearHighlight}
+		/>
+	{/snippet}
+
 	<div class="mx-auto max-w-7xl">
 		<div class="mb-3 md:hidden">
 			<WorkspaceToolbar
 				mode="mobile"
-				inputMode={mobileTodoSearchActive || isTodayRoute ? 'search' : 'quickAdd'}
+				inputMode="search"
 				bind:searchText={store.todoWorkspaceQuery}
-				bind:quickAddText
-				onQuickAdd={submitQuickAddTask}
 				{searchPlaceholder}
 				onSearchKeydown={handleWorkspaceSearchKeydown}
 				showSidebarToggle={!mobileMenuOpen && !mobileTodoSearchActive}
@@ -877,16 +948,6 @@
 						<option value="harada">Harada</option>
 					</select>
 				</div>
-				<div class="mb-3 px-1">
-					<WorkspaceToolbar
-						mode="desktop"
-						inputMode="search"
-						bind:searchText={store.todoWorkspaceQuery}
-						composeTabDefault="task"
-						{searchPlaceholder}
-						onSearchKeydown={handleWorkspaceSearchKeydown}
-					/>
-				</div>
 				<TodoSidebarNav
 					{goalMenuItems}
 					allTasksCount={allTodos.length}
@@ -897,28 +958,30 @@
 			</aside>
 
 			<div class="min-w-0">
+				<div class="mb-6">
+					<WorkspaceToolbar
+						mode="desktop"
+						inputMode="search"
+						bind:searchText={store.todoWorkspaceQuery}
+						{searchPlaceholder}
+						onSearchKeydown={handleWorkspaceSearchKeydown}
+						composeTabDefault="task"
+					/>
+					{#if activeMainFeed === 'todos'}
+						<MissedSearchHint query={viewSearchQuery} matchCount={searchMatchCount} onCreate={createTaskFromMissedSearch} />
+					{/if}
+				</div>
 				{#if activeMainFeed === 'today'}
 					<TodayView bind:this={todayView} searchQuery={store.todoWorkspaceQuery} />
-				{:else if !desktopGlobalSearchActive}
-					<div class="mb-6">
-						<WorkspaceToolbar
-							mode="desktop"
-							inputMode="quickAdd"
-							bind:quickAddText
-							onQuickAdd={submitQuickAddTask}
-							composeTabDefault="task"
-						/>
-					</div>
 				{/if}
 				{#if activeMainFeed === 'today'}
 				{:else if activeMainFeed === 'todos'}
 					{#if !desktopGlobalSearchActive}
-						<p class="page-subtitle mb-6">
-							{allTodos.length} todo{allTodos.length !== 1 ? 's' : ''} across {goalsWithTasksCount} goal{goalsWithTasksCount !== 1 ? 's' : ''}
-						</p>
+						<TaskQuickEntry onCreate={createQuickTask} bind:heldIds={quickEntryHeldIds} rows={quickEntryRows} />
 					{/if}
 					{#if todoListReady}
 						<TodoList
+							hiddenTodoIds={quickEntryHeldIds}
 							groups={recentTasksGroups}
 							isMainTodoFeed={true}
 							{feedPinnedRows}
@@ -995,6 +1058,7 @@
 			{#if activeMainFeed === 'today'}
 				<TodayView bind:this={todayView} searchQuery={store.todoWorkspaceQuery} />
 			{:else if activeMainFeed === 'todos'}
+				<MissedSearchHint query={viewSearchQuery} matchCount={searchMatchCount} onCreate={createTaskFromMissedSearch} />
 				{#if todoListReady}
 					<TodoList
 						groups={recentTasksGroups}
@@ -1115,11 +1179,10 @@
 					{#if activeMainFeed === 'today'}
 						<TodayView bind:this={todayView} searchQuery={store.todoWorkspaceQuery} />
 					{:else if activeMainFeed === 'todos'}
-						<p class="page-subtitle mb-4">
-							{allTodos.length} todo{allTodos.length !== 1 ? 's' : ''} across {goalsWithTasksCount} goal{goalsWithTasksCount !== 1 ? 's' : ''}
-						</p>
+						<TaskQuickEntry onCreate={createQuickTask} bind:heldIds={quickEntryHeldIds} rows={quickEntryRows} />
 						{#if todoListReady}
 							<TodoList
+								hiddenTodoIds={quickEntryHeldIds}
 								groups={recentTasksGroups}
 								isMainTodoFeed={true}
 								{feedPinnedRows}
@@ -1195,3 +1258,4 @@
 		{/if}
 	</div>
 </div>
+

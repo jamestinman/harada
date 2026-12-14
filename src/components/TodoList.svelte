@@ -32,6 +32,8 @@
 		enableGroupDrag = false,
 		onMoveGroup = null,
 		searchText = '',
+		/** Rows shown elsewhere for now (tasks just typed into the add row at the top). */
+		hiddenTodoIds = null,
 		targetTodoId = null,
 		/** Immediately-updated focused task id (beats async `goto` updating `?task=`) */
 		activeTodoId = null,
@@ -201,7 +203,10 @@
 
 	function getVisibleTodosForGroup(group, todosList) {
 		return (todosList || []).filter(
-			(t) => !isHiddenByCollapse(t.id) && (groupMatchesSearch(group) || matchesSearch(t))
+			(t) =>
+				!hiddenTodoIds?.has?.(t.id) &&
+				!isHiddenByCollapse(t.id) &&
+				(groupMatchesSearch(group) || matchesSearch(t))
 		);
 	}
 
