@@ -347,6 +347,13 @@
 					<ul class="mt-2 space-y-0.5 pl-5">
 						{#each leftovers as todo (todo.id)}
 							<li class="flex items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-slate-500/10">
+								<button
+									type="button"
+									onclick={() => store.cycleTodoStatus(todo.id)}
+									class="todo-checkbox-todo flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border-2 transition"
+									title="Mark as done"
+									aria-label={`Mark “${todo.title || 'Untitled'}” as done`}
+								></button>
 								<span class="min-w-0 flex-1 truncate text-slate-700 dark:text-slate-200">
 									{todo.title || 'Untitled'}
 								</span>

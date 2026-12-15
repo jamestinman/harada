@@ -6,6 +6,9 @@
 -- before 1.0.33 do not know these fields, so without this an edit on an old build would clear Today.
 -- Run against your Supabase/Postgres project BEFORE releasing 1.0.33. Safe to run more than once.
 
+-- The sync function below also writes active_at (from add-tasks-active-at.sql). Add it here
+-- too, so this patch works whether or not that one was run.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS active_at TIMESTAMPTZ NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS today_date DATE NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS today_ordering DOUBLE PRECISION NULL;
 

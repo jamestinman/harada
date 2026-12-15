@@ -19,6 +19,7 @@ import { applyRemoteRemovals, buildTombstoneMap } from '$lib/syncRemovals.js';
 import {
 	getTodayKey,
 	isTodayTask,
+	isLeftoverTask,
 	buildTodayList,
 	buildLeftoverList,
 	countOpenTodayTasks,
@@ -4142,12 +4143,22 @@ class Store {
 			return;
 		}
 
-		// A pinned task carried over from an earlier day is stamped with today's date when it is
-		// completed, so it stays in Today, struck through, until the day ends.
-		const todayStamp =
-			nextStatus === 'done' && isTodayTask(todo, this.todayKey) && todo.todayDate !== this.todayKey
-				? { todayDate: this.todayKey }
-				: null;
+		// A pinned task carried over from an earlier day, or a task left over from an earlier day,
+		// is stamped with today's date when it is completed, so it shows in Today, struck
+		// through, until the day ends.
+		// A left-over goes to the end of Today; a pinned carry-over is already there, so it keeps
+		// its place.
+		let todayStamp = null;
+		if (nextStatus === 'done' && todo.todayDate !== this.todayKey) {
+			if (isLeftoverTask(todo, this.todayKey)) {
+				todayStamp = {
+					todayDate: this.todayKey,
+					todayOrdering: getTodayOrderingAtEnd(this.getTodayList())
+				};
+			} else if (isTodayTask(todo, this.todayKey)) {
+				todayStamp = { todayDate: this.todayKey };
+			}
+		}
 		const nextTodos = previousTodos.map((t) =>
 			t.id === id
 				? { ...t, ...todayStamp, status: nextStatus, activeAt: Date.now(), updatedAt: Date.now() }
